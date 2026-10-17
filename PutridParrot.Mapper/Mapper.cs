@@ -1,13 +1,15 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Reflection;
 
 namespace PutridParrot.Mapper
 {
+    [Obsolete("Mapper resolves mappings at runtime using reflection. Declare a [Mapper] partial class instead; " +
+              "its mappings are generated at compile time. See README.md.")]
     public class Mapper
     {
-        private readonly Dictionary<(Type, Type), Delegate> _compiledMappers = new();
-        private readonly Dictionary<(Type, Type), object> _configurations = new();
-        private readonly object _lock = new();
+        private readonly ConcurrentDictionary<(Type, Type), Delegate> _compiledMappers = new();
+        private readonly ConcurrentDictionary<(Type, Type), object> _configurations = new();
 
         public TDestination Map<TSource, TDestination>(TSource source)
             where TDestination : new()
@@ -16,18 +18,7 @@ namespace PutridParrot.Mapper
                 throw new ArgumentNullException(nameof(source));
 
             var key = (typeof(TSource), typeof(TDestination));
-            
-            if (!_compiledMappers.TryGetValue(key, out var mapper))
-            {
-                lock (_lock)
-                {
-                    if (!_compiledMappers.TryGetValue(key, out mapper))
-                    {
-                        mapper = CreateMapper<TSource, TDestination>();
-                        _compiledMappers[key] = mapper;
-                    }
-                }
-            }
+            var mapper = _compiledMappers.GetOrAdd(key, _ => CreateMapper<TSource, TDestination>());
 
             return ((Func<TSource, TDestination>)mapper)(source);
         }
@@ -35,15 +26,15 @@ namespace PutridParrot.Mapper
         public MappingConfiguration<TSource, TDestination> CreateMap<TSource, TDestination>()
         {
             var key = (typeof(TSource), typeof(TDestination));
-            lock (_lock)
-            {
-                if (!_configurations.TryGetValue(key, out var config))
+            var config = (MappingConfiguration<TSource, TDestination>)_configurations.GetOrAdd(key, k =>
+                new MappingConfiguration<TSource, TDestination>
                 {
-                    config = new MappingConfiguration<TSource, TDestination>();
-                    _configurations[key] = config;
-                }
-                return (MappingConfiguration<TSource, TDestination>)config;
-            }
+                    // Recompile on the next Map, so configuration added after a mapping has run still applies
+                    Changed = () => _compiledMappers.TryRemove(k, out _)
+                });
+
+            _compiledMappers.TryRemove(key, out _);
+            return config;
         }
 
         private MappingConfiguration<TSource, TDestination>? GetConfiguration<TSource, TDestination>()
@@ -98,15 +89,15 @@ namespace PutridParrot.Mapper
                 // Check if there's a custom mapper for this property
                 if (configuration?.CustomMappers.TryGetValue(destProp.Name, out var customMapper) == true)
                 {
-                    var customMapperTyped = (Func<TSource, object>)(object)customMapper;
-                    var customMapCall = Expression.Call(
-                        Expression.Constant(customMapperTyped.Target),
-                        customMapperTyped.Method,
+                    // Invoke the delegate as its own type; casting it to Func<TSource, object> fails for
+                    // value-type results, which used to drop the whole map to ReflectionMapper
+                    var customMapCall = Expression.Invoke(
+                        Expression.Constant(customMapper, customMapper.GetType()),
                         sourceParam);
 
-                    var convertedValue = destProp.PropertyType.IsValueType && Nullable.GetUnderlyingType(destProp.PropertyType) == null
-                        ? Expression.Convert(customMapCall, destProp.PropertyType)
-                        : Expression.TypeAs(customMapCall, destProp.PropertyType);
+                    var convertedValue = customMapCall.Type == destProp.PropertyType
+                        ? (Expression)customMapCall
+                        : Expression.Convert(customMapCall, destProp.PropertyType);
 
                     assignments.Add(Expression.Assign(
                         Expression.Property(destinationVar, destProp),

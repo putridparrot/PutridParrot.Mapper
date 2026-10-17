@@ -197,6 +197,98 @@ public class GeneratorTests
     }
 
     [Test]
+    public void MissingUseMethod_ReportsPPM009()
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{Types}}
+            [Mapper] public partial class M
+            {
+                [MapProperty(nameof(Source.Name), nameof(Target.Name), Use = "DoesNotExist")]
+                public partial Target Map(Source source);
+            }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM009" }));
+    }
+
+    [Test]
+    public void UseMethodWithWrongParameterType_ReportsPPM009()
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{Types}}
+            [Mapper] public partial class M
+            {
+                [MapProperty(nameof(Source.Name), nameof(Target.Name), Use = nameof(Twice))]
+                public partial Target Map(Source source);
+                private string Twice(int value) => (value * 2).ToString();
+            }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM009" }));
+    }
+
+    [Test]
+    public void MapPropertyFromSourceWithoutUse_ReportsPPM009()
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{Types}}
+            [Mapper] public partial class M
+            {
+                [MapPropertyFromSource(nameof(Target.Name))]
+                public partial Target Map(Source source);
+            }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM009" }));
+    }
+
+    [Test]
+    public void UnknownDottedPath_ReportsPPM004()
+    {
+        var result = Run("""
+            using PutridParrot.Mapper;
+            public class Inner { public string? City { get; set; } }
+            public class Source { public Inner? Address { get; set; } }
+            public class Target { public string? Town { get; set; } }
+            [Mapper] public partial class M
+            {
+                [MapProperty("Address.Town", nameof(Target.Town))]
+                public partial Target Map(Source source);
+            }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM004" }));
+    }
+
+    [Test]
+    public void PreserveReferences_WithStaticMapperRecordsAndInitMembers_Compiles()
+    {
+        var result = Run("""
+            using PutridParrot.Mapper;
+            public class Node { public string? Name { get; set; } public Node? Next { get; set; } }
+            public class NodeDto { public string? Name { get; init; } public NodeDto? Next { get; set; } }
+            public record Pair(string? Name, int Count);
+            public class PairSource { public string? Name { get; set; } public int Count { get; set; } }
+            public struct Point { public int X { get; set; } }
+            public struct PointDto { public int X { get; set; } }
+            [Mapper(PreserveReferences = true)] public static partial class M
+            {
+                public static partial NodeDto Map(Node source);
+                public static partial Pair Map(PairSource source);
+                public static partial PointDto Map(Point source);
+            }
+            """);
+
+        Assert.That(result.GeneratorDiagnostics, Is.Empty);
+        Assert.That(result.CompilationErrors, Is.Empty);
+        Assert.That(result.GeneratedSources[0], Does.Contain("Name = source.Name,"), "init-only members belong in the initializer");
+        Assert.That(result.GeneratedSources[0], Does.Contain("target.Next = "), "settable members are assigned after registration");
+    }
+
+    [Test]
     public void UnrelatedEdit_ReusesCachedOutput()
     {
         var compilation = CreateCompilation($$"""

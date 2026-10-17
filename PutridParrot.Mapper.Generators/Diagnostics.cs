@@ -53,4 +53,10 @@ internal static class Diagnostics
         "Enum member has no counterpart in target enum",
         "Enum member '{0}.{1}' has no member with the same name in '{2}'; mapping that value will throw",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InvalidUseMethod = new(
+        "PPM009",
+        "Use method not found or has the wrong signature",
+        "Use = '{0}' must name a method on the mapper taking a single '{1}' argument (static if the mapping method is static)",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

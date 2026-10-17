@@ -417,4 +417,142 @@ public class GeneratedMapperTests
     }
 
     #endregion
+
+    #region Transforms (MapProperty Use / MapPropertyFromSource)
+
+    private readonly TransformMapper _transforms = new();
+
+    [Test]
+    public void Map_UseMethod_EnumToInt()
+    {
+        var dto = _transforms.MapToInt(new DomainWithEnum { Name = "n", Status = Status.Completed });
+
+        Assert.That(dto.Status, Is.EqualTo(2));
+        Assert.That(dto.Name, Is.EqualTo("n"));
+    }
+
+    [TestCase("42", 42)]
+    [TestCase("not a number", 0)]
+    [TestCase(null, 0)]
+    public void Map_UseMethod_ParsesString(string? input, int expected)
+    {
+        var dto = _transforms.Map(new DomainWithStringNumber { NumberAsString = input, Name = "n" });
+
+        Assert.That(dto.NumberAsString, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void Map_UseMethod_ExplicitNumericConversion_AlongsideImplicitWidening()
+    {
+        var dto = _transforms.Map(new DomainWithNumericTypes { IntValue = int.MaxValue, FloatValue = 1.5f, ShortValue = short.MinValue });
+
+        Assert.That(dto.IntValue, Is.EqualTo((long)int.MaxValue));
+        Assert.That(dto.FloatValue, Is.EqualTo(1.5m));
+        Assert.That(dto.ShortValue, Is.EqualTo((int)short.MinValue));
+    }
+
+    [Test]
+    public void Map_UseMethod_AppliesOnlyToItsMember()
+    {
+        var dto = _transforms.Map(new DomainWithStrings { Name = null, Description = null, Email = "a@b.c" });
+
+        Assert.That(dto.Name, Is.EqualTo("Unknown"));
+        Assert.That(dto.Description, Is.Null, "OrUnknown must not be applied as a type-wide string converter");
+        Assert.That(dto.Email, Is.EqualTo("a@b.c"));
+    }
+
+    [Test]
+    public void Map_MapPropertyFromSource_ComputesFromWholeSource()
+    {
+        var dto = _transforms.Map(new PersonDomain { Name = "Alice", Age = 30 });
+
+        Assert.That(dto.Name, Is.EqualTo("Alice"));
+        Assert.That(dto.Summary, Is.EqualTo("Alice (30)"));
+        Assert.That(dto.NameLength, Is.EqualTo(5));
+    }
+
+    #endregion
+
+    #region Flattening
+
+    private readonly FlatteningMapper _flattening = new();
+
+    [Test]
+    public void Map_Flattening_ByNamingConvention()
+    {
+        var dto = _flattening.Map(new PersonWithAddress
+        {
+            Name = "John Doe",
+            Address = new Address { Street = "123 Main St", City = "Springfield", ZipCode = "12345" }
+        });
+
+        Assert.That(dto.Name, Is.EqualTo("John Doe"));
+        Assert.That(dto.AddressStreet, Is.EqualTo("123 Main St"));
+        Assert.That(dto.AddressCity, Is.EqualTo("Springfield"));
+        Assert.That(dto.AddressZipCode, Is.EqualTo("12345"));
+    }
+
+    [Test]
+    public void Map_Flattening_WithNullIntermediate_ShouldMapDefaults()
+    {
+        var dto = _flattening.Map(new PersonWithAddress { Name = "Jane Doe", Address = null });
+
+        Assert.That(dto.Name, Is.EqualTo("Jane Doe"));
+        Assert.That(dto.AddressStreet, Is.Null);
+        Assert.That(dto.AddressCity, Is.Null);
+        Assert.That(dto.AddressZipCode, Is.Null);
+    }
+
+    [Test]
+    public void Map_DottedSourcePath_ShouldMapNestedMember()
+    {
+        Assert.That(_flattening.MapToCity(new PersonWithAddress { Address = new Address { City = "Paris" } }).Town, Is.EqualTo("Paris"));
+        Assert.That(_flattening.MapToCity(new PersonWithAddress { Address = null }).Town, Is.Null);
+    }
+
+    #endregion
+
+    #region PreserveReferences
+
+    private readonly GraphMapper _graph = new();
+
+    [Test]
+    public void Map_PreserveReferences_CyclicGraph_ShouldTerminateAndKeepCycle()
+    {
+        var root = new NodeDomain { Name = "root" };
+        var child = new NodeDomain { Name = "child", Parent = root };
+        root.Children.Add(child);
+
+        var dto = _graph.Map(root);
+
+        var childDto = dto.Children.Single();
+        Assert.That(childDto.Name, Is.EqualTo("child"));
+        Assert.That(childDto.Parent, Is.SameAs(dto));
+    }
+
+    [Test]
+    public void Map_PreserveReferences_SharedObject_ShouldMapToSameInstance()
+    {
+        var alice = new PersonDomain { Name = "Alice", Age = 30 };
+        var team = new TeamDomain { TeamName = "Dev", Members = [alice, alice] };
+
+        var dto = _graph.Map(team);
+
+        Assert.That(dto.Members, Has.Count.EqualTo(2));
+        Assert.That(dto.Members[0], Is.SameAs(dto.Members[1]));
+        Assert.That(dto.Members[0].Name, Is.EqualTo("Alice"));
+    }
+
+    [Test]
+    public void Map_PreserveReferences_SeparateCalls_ShouldNotShareInstances()
+    {
+        var node = new NodeDomain { Name = "n" };
+
+        var first = _graph.Map(node);
+        var second = _graph.Map(node);
+
+        Assert.That(first, Is.Not.SameAs(second));
+    }
+
+    #endregion
 }

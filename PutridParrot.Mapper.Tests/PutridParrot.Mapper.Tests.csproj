@@ -8,6 +8,8 @@
     <IsPackable>false</IsPackable>
     <!-- Write generated mapper source to obj/Generated so it can be inspected -->
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!-- CS0618: Tests.cs deliberately covers the obsolete runtime Mapper -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

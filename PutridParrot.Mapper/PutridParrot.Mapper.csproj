@@ -1,10 +1,23 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- netstandard2.0 so the attributes (and legacy runtime mapper) reach .NET Framework and older .NET consumers -->
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>PutridParrot.Mapper</PackageId>
+    <Description>Object mapper whose mappings are generated at compile time by a source generator: no reflection, trimming and Native AOT safe.</Description>
+    <PackageTags>mapper;mapping;automapper;objectmapper;source-generator;aot</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Build the generator first, but don't reference it or run it against this library -->

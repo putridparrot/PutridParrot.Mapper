@@ -59,6 +59,54 @@ public partial class ConfiguredMapper
 }
 
 /// <summary>
+/// Per-member transforms: the generated equivalents of ForMemberWithTransform.
+/// </summary>
+[Mapper]
+public partial class TransformMapper
+{
+    [MapProperty(nameof(DomainWithEnum.Status), nameof(DtoWithEnumAsInt.Status), Use = nameof(StatusToInt))]
+    public partial DtoWithEnumAsInt MapToInt(DomainWithEnum source);
+
+    [MapProperty(nameof(DomainWithStringNumber.NumberAsString), nameof(DtoWithParsedNumber.NumberAsString), Use = nameof(ParseOrZero))]
+    public partial DtoWithParsedNumber Map(DomainWithStringNumber source);
+
+    [MapProperty(nameof(DomainWithNumericTypes.FloatValue), nameof(DtoWithConvertedTypes.FloatValue), Use = nameof(ToDecimal))]
+    public partial DtoWithConvertedTypes Map(DomainWithNumericTypes source);
+
+    // Only Name is substituted; Description and Email must not pick up the string -> string Use method
+    [MapProperty(nameof(DomainWithStrings.Name), nameof(DtoWithNonNullableStrings.Name), Use = nameof(OrUnknown))]
+    public partial DtoWithNonNullableStrings Map(DomainWithStrings source);
+
+    [MapPropertyFromSource(nameof(PersonSummaryDto.Summary), Use = nameof(Summarise))]
+    [MapPropertyFromSource(nameof(PersonSummaryDto.NameLength), Use = nameof(NameLength))]
+    public partial PersonSummaryDto Map(PersonDomain source);
+
+    private int StatusToInt(Status status) => (int)status;
+    private int ParseOrZero(string? value) => int.TryParse(value, out var number) ? number : 0;
+    private decimal ToDecimal(float value) => (decimal)value;
+    private string OrUnknown(string? value) => value ?? "Unknown";
+    private string Summarise(PersonDomain person) => $"{person.Name} ({person.Age})";
+    private int NameLength(PersonDomain person) => person.Name?.Length ?? 0;
+}
+
+[Mapper]
+public partial class FlatteningMapper
+{
+    // AddressStreet/AddressCity/AddressZipCode resolve to Address.Street etc. automatically
+    public partial FlattenedPersonDto Map(PersonWithAddress source);
+
+    [MapProperty("Address.City", nameof(PersonCityDto.Town))]
+    public partial PersonCityDto MapToCity(PersonWithAddress source);
+}
+
+[Mapper(PreserveReferences = true)]
+public partial class GraphMapper
+{
+    public partial NodeDto Map(NodeDomain source);
+    public partial TeamDto Map(TeamDomain source);
+}
+
+/// <summary>
 /// Static mapper with a hand-written conversion, used for every Status -> string member.
 /// </summary>
 [Mapper]

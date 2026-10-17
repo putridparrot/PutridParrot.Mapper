@@ -16,5 +16,11 @@ namespace PutridParrot.Mapper
     [AttributeUsage(AttributeTargets.Class, Inherited = false)]
     public sealed class MapperAttribute : Attribute
     {
+        /// <summary>
+        /// When true, each top-level call tracks the objects it has already mapped, so an object
+        /// referenced twice maps to one target instance and cyclic graphs (child -> parent) terminate.
+        /// Costs a dictionary lookup per mapped object, so only enable it for graphs that need it.
+        /// </summary>
+        public bool PreserveReferences { get; set; }
     }
 }

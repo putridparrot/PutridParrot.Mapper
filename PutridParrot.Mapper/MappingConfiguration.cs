@@ -7,6 +7,7 @@ namespace PutridParrot.Mapper
         internal Dictionary<string, string> PropertyMappings { get; } = new();
         internal Dictionary<string, Delegate> CustomMappers { get; } = new();
         internal HashSet<string> IgnoredProperties { get; } = new();
+        internal Action? Changed { get; set; }
 
         public MappingConfiguration<TSource, TDestination> ForMember<TProperty>(
             Expression<Func<TDestination, TProperty>> destinationMember,
@@ -15,6 +16,7 @@ namespace PutridParrot.Mapper
             var destName = GetMemberName(destinationMember);
             var sourceName = GetMemberName(sourceMember);
             PropertyMappings[destName] = sourceName;
+            Changed?.Invoke();
             return this;
         }
 
@@ -24,6 +26,7 @@ namespace PutridParrot.Mapper
         {
             var destName = GetMemberName(destinationMember);
             CustomMappers[destName] = transformFunc;
+            Changed?.Invoke();
             return this;
         }
 
@@ -32,6 +35,7 @@ namespace PutridParrot.Mapper
         {
             var destName = GetMemberName(destinationMember);
             IgnoredProperties.Add(destName);
+            Changed?.Invoke();
             return this;
         }
 

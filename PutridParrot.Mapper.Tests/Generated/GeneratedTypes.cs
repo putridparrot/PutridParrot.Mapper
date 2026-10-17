@@ -30,3 +30,16 @@ public class DtoWithStatusDto
     public string? Name { get; set; }
     public StatusDto Status { get; set; }
 }
+
+public class PersonCityDto
+{
+    public string? Name { get; set; }
+    public string? Town { get; set; }
+}
+
+public class PersonSummaryDto
+{
+    public string? Name { get; set; }
+    public string? Summary { get; set; }
+    public int NameLength { get; set; }
+}
