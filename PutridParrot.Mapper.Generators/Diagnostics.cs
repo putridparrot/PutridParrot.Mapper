@@ -1,0 +1,56 @@
+using Microsoft.CodeAnalysis;
+
+namespace PutridParrot.Mapper.Generators;
+
+internal static class Diagnostics
+{
+    private const string Category = "PutridParrot.Mapper";
+
+    public static readonly DiagnosticDescriptor InvalidSignature = new(
+        "PPM001",
+        "Invalid mapping method signature",
+        "Mapping method '{0}' must have exactly one by-value parameter and a non-void return type",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnmappedTargetMember = new(
+        "PPM002",
+        "Unmapped target member",
+        "Target member '{0}.{1}' has no matching source member on '{2}'; add [MapProperty] or [MapperIgnoreTarget]",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor NoConversion = new(
+        "PPM003",
+        "No conversion between member types",
+        "Cannot map '{0}' ({1}) to '{2}' ({3}); add a mapping method for these types to the mapper",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnknownMember = new(
+        "PPM004",
+        "Attribute refers to an unknown member",
+        "'{0}' is not a mappable member of '{1}'",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor NoUsableConstructor = new(
+        "PPM005",
+        "No usable constructor for target type",
+        "'{0}' has no accessible constructor whose parameters can all be mapped from '{1}'",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor MapperMustBePartial = new(
+        "PPM006",
+        "Mapper class must be partial",
+        "'{0}' must be declared partial (as must any containing types) to be used as a mapper",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor GenericMapperNotSupported = new(
+        "PPM007",
+        "Generic mapper classes are not supported",
+        "Mapper '{0}' cannot be generic or nested in a generic type",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnmatchedEnumMember = new(
+        "PPM008",
+        "Enum member has no counterpart in target enum",
+        "Enum member '{0}.{1}' has no member with the same name in '{2}'; mapping that value will throw",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+}

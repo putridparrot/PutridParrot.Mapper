@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Build the generator first, but don't reference it or run it against this library -->
+    <ProjectReference Include="..\PutridParrot.Mapper.Generators\PutridParrot.Mapper.Generators.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Ship the generator inside the package so consumers get it automatically -->
+    <None Include="..\PutridParrot.Mapper.Generators\bin\$(Configuration)\netstandard2.0\PutridParrot.Mapper.Generators.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+</Project>
