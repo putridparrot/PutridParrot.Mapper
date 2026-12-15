@@ -502,7 +502,7 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
     }
 
     /// <summary>
-    /// Writes the construction of <c>target</c> and returns the members the generated constructor call supplies.
+    /// Writes the construction of <c>target</c> and returns the members the generated constructor call (with its initializer) supplies.
     /// Those members are only assigned again when the constructor call didn't run (an existing destination or
     /// ConstructUsing), so their values - and any MapFrom delegate behind them - are computed once.
     /// </summary>
@@ -535,10 +535,14 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
                     continue;
 
                 var value = InlineValue(spec, member.Name, member.Type, sourceMembers, state, ignoreCase: false);
-                if (value is not null)
-                    initializers.Add($"{Identifier(member.Name)} = {value},");
-                else
+                if (value is null)
+                {
                     ReportUnmapped(spec, member.Name);
+                    continue;
+                }
+
+                initializers.Add($"{Identifier(member.Name)} = {value},");
+                supplied.Add(member.Name);
             }
 
             creation = $"new {d}({string.Join(", ", arguments)})";
@@ -548,7 +552,7 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
             Report(Diagnostics.NoUsableConstructor, Origin, Display(spec.Target), Display(spec.Source));
         }
 
-        if (!targetMembers.Any(m => !m.InitializerOnly && supplied.Contains(m.Name)))
+        if (!targetMembers.Any(m => !m.InitOnly && supplied.Contains(m.Name)))
             supplied.Clear();
 
         if (supplied.Count > 0)
@@ -604,7 +608,7 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
         List<TargetMember> targetMembers, HashSet<string> supplied, List<StateField> state)
     {
         var index = 0;
-        foreach (var member in targetMembers.Where(m => !m.InitializerOnly))
+        foreach (var member in targetMembers.Where(m => !m.InitOnly))
         {
             var config = spec.FindMember(member.Name, StringComparison.Ordinal);
             if (config?.Ignore == true)
@@ -836,7 +840,13 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
         var initializers = new List<string>();
         foreach (var member in targetMembers.Where(m => !IsConstructorParameter(constructor, m.Name)))
         {
+            var failures = spec.Unprojectable.Count;
             var value = ProjectMember(spec, member.Name, member.Type, sourceMembers, ignoreCase: false);
+
+            // ProjectTo throws for this map, but a required member still has to be set for the projection to compile
+            if (value is null && member.InitializerOnly && spec.Unprojectable.Count > failures)
+                value = $"default({Code(member.Type)})";
+
             if (value is not null)
                 initializers.Add($"{Identifier(member.Name)} = {value},");
         }

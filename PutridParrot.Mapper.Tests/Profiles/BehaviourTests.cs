@@ -160,6 +160,37 @@ public class BehaviourTests
 
     #endregion
 
+    #region Required members
+
+    [Test]
+    public void RequiredMember_IsMappedOntoExistingDestination_AndAfterConstructUsing()
+    {
+        var mapper = new MapperConfiguration(cfg => cfg.CreateMap<Order, RequiredDto>()).CreateMapper();
+        var constructing = new MapperConfiguration(cfg => cfg.CreateMap<Order, RequiredDto>()
+            .ConstructUsing(s => new RequiredDto { Id = -1, Total = -1 })).CreateMapper();
+        var existing = new RequiredDto { Id = 1, Total = 1 };
+
+        mapper.Map(new Order { Id = 3, Total = 4 }, existing);
+
+        Assert.That((existing.Id, existing.Total), Is.EqualTo((3, 1m)), "required is updated, init-only can't be");
+        Assert.That(constructing.Map<RequiredDto>(new Order { Id = 3 }).Id, Is.EqualTo(3));
+        Assert.That(mapper.Map<RequiredDto>(new Order { Id = 3, Total = 4 }).Total, Is.EqualTo(4m));
+    }
+
+    [Test]
+    public void RequiredMember_MapFrom_RunsOnceForANewObject()
+    {
+        var calls = 0;
+        var mapper = new MapperConfiguration(cfg => cfg.CreateMap<Order, RequiredDto>()
+            .ForMember(d => d.Id, o => o.MapFrom(s => s.Id + Interlocked.Increment(ref calls) * 0))).CreateMapper();
+
+        mapper.Map<RequiredDto>(new Order { Id = 3 });
+
+        Assert.That(calls, Is.EqualTo(1));
+    }
+
+    #endregion
+
     #region String to enum
 
     [Test]
@@ -215,6 +246,12 @@ public class Product : ITitled, ICoded
 public class NamedDto
 {
     public string? Name { get; set; }
+}
+
+public class RequiredDto
+{
+    public required int Id { get; set; }
+    public decimal Total { get; init; }
 }
 
 public class TextSource
