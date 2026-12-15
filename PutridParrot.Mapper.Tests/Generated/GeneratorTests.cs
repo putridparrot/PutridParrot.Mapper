@@ -290,6 +290,54 @@ public class GeneratorTests
         Assert.That(result.GeneratedSources[0], Does.Contain("target.Next = "), "settable members are assigned after registration");
     }
 
+    #region MapTo
+
+    private const string MapToTypes = """
+        public interface INamed { string? Name { get; } }
+        public class Source : INamed { public string? Name { get; set; } }
+        public class Target { public string? Name { get; set; } }
+        """;
+
+    [TestCase("[MapTo(\"Nmae\")] static string A(Source s) => \"\";", "has a target member 'Nmae'", TestName = "MapTo_UnknownMember_ReportsPPM012")]
+    [TestCase("[MapTo(\"Name\")] static string A(int s) => \"\";", "from 'int'", TestName = "MapTo_UnrelatedSource_ReportsPPM012")]
+    [TestCase("[MapTo(\"Name\")] static string A(Source s, int x) => \"\";", "only parameter", TestName = "MapTo_ExtraParameter_ReportsPPM012")]
+    [TestCase("[MapTo(\"Name\")] static void A(Source s) { }", "return a value", TestName = "MapTo_Void_ReportsPPM012")]
+    [TestCase("[MapTo(\"Name\")] string A(Source s) => \"\";", "must be static", TestName = "MapTo_InstanceForStaticMapping_ReportsPPM012")]
+    [TestCase("[MapTo(\"Name\")] static string A(Source s) => \"\"; [MapTo(\"Name\")] static string B(Source s) => \"\";", "'A' also maps", TestName = "MapTo_Duplicate_ReportsPPM012")]
+    public void InvalidMapTo_ReportsPPM012(string method, string reason)
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{MapToTypes}}
+            [Mapper] public partial class M { public static partial Target Map(Source source); {{method}} }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM012" }));
+        Assert.That(result.GeneratorDiagnostics[0].GetMessage(), Does.Contain(reason));
+        Assert.That(result.GeneratorDiagnostics[0].Location.IsInSource, Is.True);
+    }
+
+    [Test]
+    public void MapTo_ClosestParameterTypeWins_AndIsNotAGeneralConverter()
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{MapToTypes}}
+            [Mapper] public static partial class M
+            {
+                public static partial Target Map(this Source source);
+                [MapTo("Name")] static string General(INamed s) => "general";
+                [MapTo("Name")] static string Specific(Source s) => "specific";
+            }
+            """);
+
+        Assert.That(result.GeneratorDiagnostics, Is.Empty);
+        Assert.That(result.CompilationErrors, Is.Empty);
+        Assert.That(result.GeneratedSources.Single(), Does.Contain("Map(this global::Source source)").And.Contain("Name = Specific(source),"));
+    }
+
+    #endregion
+
     #region Profile API
 
     [Test]

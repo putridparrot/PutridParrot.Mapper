@@ -132,7 +132,29 @@ merging into existing destination collections; unflattening in `ReverseMap`; fla
 
 ## Attribute-based mappers
 
-For mappings that need no runtime configuration at all, declare a partial class instead:
+For mappings that need no runtime configuration at all, declare a partial class instead. Members that match by
+name are mapped for you; write an ordinary method for each one that doesn't:
+
+```csharp
+[Mapper]
+public static partial class OrderMaps
+{
+    public static partial OrderDto ToDto(this Order order);
+
+    [MapTo(nameof(OrderDto.CustomerName))]
+    private static string CustomerName(Order order) => $"{order.Customer.FirstName} {order.Customer.LastName}";
+}
+
+var dto = order.ToDto();
+```
+
+A `[MapTo]` method takes the whole source object and supplies one target member. It applies to every mapping in
+the class whose source fits its parameter and whose target has that member, including nested objects. If several
+fit, the one with the closest parameter type is used. Its result is converted like any other member. A `[MapTo]`
+that matches nothing is a compile error (PPM012), so renames and typos can't go unnoticed.
+
+Mappers can also be instance classes, for example to use injected services, and each mapping method can carry its
+own configuration, which takes priority over `[MapTo]`:
 
 ```csharp
 [Mapper]
@@ -188,5 +210,6 @@ Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Ben
 | PPM009 | Error | `Use` doesn't name a suitable single-argument method on the mapper |
 | PPM010 | Warning | Configuration the generator can't analyze (it won't be applied) |
 | PPM011 | Error | A type in `CreateMap` is private or protected, so generated code can't reach it |
+| PPM012 | Error | `[MapTo]` method has the wrong signature, matches no mapping, or duplicates another |
 
 All of them can be suppressed with `#pragma warning disable` or configured in `.editorconfig`.

@@ -15,7 +15,7 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor UnmappedTargetMember = new(
         "PPM002",
         "Unmapped target member",
-        "Target member '{0}.{1}' has no matching source member on '{2}'; add [MapProperty] or [MapperIgnoreTarget]",
+        "Target member '{0}.{1}' has no matching source member on '{2}'; add [MapProperty], [MapTo] or [MapperIgnoreTarget]",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor NoConversion = new(
@@ -70,5 +70,11 @@ internal static class Diagnostics
         "PPM011",
         "Mapped type is not accessible to generated code",
         "'{0}' must be public or internal to be used in CreateMap (generated code can't reach private or protected types)",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InvalidMapTo = new(
+        "PPM012",
+        "MapTo method can't be used",
+        "[MapTo(\"{0}\")] on '{1}' can't be used: {2}",
         Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

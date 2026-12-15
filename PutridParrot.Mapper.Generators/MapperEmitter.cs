@@ -23,12 +23,14 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private const string MapperAttributeName = "PutridParrot.Mapper.MapperAttribute";
     private const string MapPropertyAttributeName = "PutridParrot.Mapper.MapPropertyAttribute";
     private const string MapPropertyFromSourceAttributeName = "PutridParrot.Mapper.MapPropertyFromSourceAttribute";
+    private const string MapToAttributeName = "PutridParrot.Mapper.MapToAttribute";
     private const string IgnoreTargetAttributeName = "PutridParrot.Mapper.MapperIgnoreTargetAttribute";
     private const string ReferenceTrackerType = "global::PutridParrot.Mapper.ReferenceTracker";
 
     private readonly INamedTypeSymbol _mapper;
     private readonly CodeWriter _writer = new();
     private readonly List<IMethodSymbol> _converters = new();
+    private readonly List<MapToMethod> _mapTo = new();
     private readonly Dictionary<IMethodSymbol, string> _coreMethods = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, MappingMethod> _autoMethods = new(StringComparer.Ordinal);
     private readonly Queue<MappingMethod> _pending = new();
@@ -37,6 +39,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private bool _preserveReferences;
     private bool _allConvertersStatic;
     private bool _firstMethod = true;
+    private int _valueIndex;
 
     private MapperEmitter(INamedTypeSymbol mapper, CSharpCompilation compilation, CancellationToken cancellationToken)
         : base(compilation, mapper, cancellationToken)
@@ -80,7 +83,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
         if (toGenerate.Count == 0)
             return Result(hintName, null);
 
-        _allConvertersStatic = _converters.All(c => c.IsStatic);
+        _allConvertersStatic = _converters.All(c => c.IsStatic) && _mapTo.All(m => m.Method.IsStatic);
 
         // Core names are needed up front: any mapping may call any declared mapping's core.
         // Same-named declared methods differ by parameter type, so their cores can overload too.
@@ -128,6 +131,12 @@ internal sealed class MapperEmitter : MappingEmitterBase
             WriteMappingMethod(_pending.Dequeue());
         }
 
+        foreach (var unused in _mapTo.Where(m => !m.Used))
+        {
+            ReportMapTo(unused, $"no mapping in '{_mapper.Name}' from '{Display(unused.Method.Parameters[0].Type)}' " +
+                                $"has a target member '{unused.Target}'");
+        }
+
         foreach (var _ in containingTypes)
             _writer.Close();
 
@@ -156,6 +165,20 @@ internal sealed class MapperEmitter : MappingEmitterBase
                                  && method.RefKind == RefKind.None
                                  && !method.IsGenericMethod;
 
+            var isMapTo = false;
+            foreach (var attribute in method.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == MapToAttributeName))
+            {
+                if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not string target)
+                    continue;
+
+                isMapTo = true;
+                var mapTo = new MapToMethod(method, target, attribute.ApplicationSyntaxReference?.GetSyntax(CancellationToken).GetLocation());
+                if (isMappingShape)
+                    _mapTo.Add(mapTo);
+                else
+                    ReportMapTo(mapTo, "it must take the source object as its only parameter, return a value and not be generic");
+            }
+
             if (method.IsPartialDefinition && method.PartialImplementationPart is null)
             {
                 if (isMappingShape)
@@ -172,7 +195,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
 
             // Every other single-argument method on the mapper (declared mappings and hand-written
             // methods alike) is used to convert members of matching types
-            if (isMappingShape && !useMethods.Contains(method.Name))
+            if (isMappingShape && !isMapTo && !useMethods.Contains(method.Name))
                 _converters.Add(method);
         }
 
@@ -194,7 +217,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
                         + (method.IsSealed ? "sealed " : "");
 
         BeginMethod();
-        _writer.Line($"{modifiers}partial {Code(method.ReturnType)} {Identifier(method.Name)}({Code(parameter.Type)} {parameterName})");
+        _writer.Line($"{modifiers}partial {Code(method.ReturnType)} {Identifier(method.Name)}({(method.IsExtensionMethod ? "this " : "")}{Code(parameter.Type)} {parameterName})");
         _writer.Open();
 
         if (parameter.Type.IsReferenceType)
@@ -271,9 +294,10 @@ internal sealed class MapperEmitter : MappingEmitterBase
         var constructors = GetConstructors(targetType);
 
         ValidateConfig(config, source, target, targetMembers, constructors);
+        ValidateMapTo(source, targetMembers, constructors, isStatic);
 
         var constructor = SelectConstructor(constructors,
-            p => ResolveValue(p.Name, source, sourceMembers, config, ignoreCase: true) is not null);
+            p => ResolveValue(p.Name, source, sourceMembers, config, isStatic, ignoreCase: true) is not null);
         if (constructor is null)
         {
             Report(Diagnostics.NoUsableConstructor, Origin, Display(target), Display(source));
@@ -288,7 +312,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
             constructorParameters.Add(parameter.Name);
 
             // No value means an optional parameter, left at its default
-            var valueSource = ResolveValue(parameter.Name, source, sourceMembers, config, ignoreCase: true);
+            var valueSource = ResolveValue(parameter.Name, source, sourceMembers, config, isStatic, ignoreCase: true);
             if (valueSource is null)
                 continue;
 
@@ -309,7 +333,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
             if (constructorParameters.Contains(member.Name) || config.IsIgnored(member.Name))
                 continue;
 
-            var valueSource = ResolveValue(member.Name, source, sourceMembers, config, ignoreCase: false);
+            var valueSource = ResolveValue(member.Name, source, sourceMembers, config, isStatic, ignoreCase: false);
             if (valueSource is null)
             {
                 // An explicit mapping to a missing source has already been reported as PPM004
@@ -403,7 +427,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
     /// <summary>
     /// Builds the expression for one target member from its resolved source: a member path
     /// (one member, a dotted/flattened path, optionally through a Use method) or a Use method
-    /// applied to the whole source object.
+    /// or [MapTo] method applied to the whole source object.
     /// </summary>
     private string? BuildValue(string parameterName, ITypeSymbol sourceType, ValueSource valueSource,
         ITypeSymbol targetType, ITypeSymbol targetOwner, string targetName, bool isStatic)
@@ -421,17 +445,20 @@ internal sealed class MapperEmitter : MappingEmitterBase
         var targetDescription = $"{Display(targetOwner)}.{targetName}";
         string? result;
 
-        if (valueSource.Use is not null)
+        if (valueSource.Use is not null || valueSource.Method is not null)
         {
-            var method = FindUseMethod(valueSource.Use, valueType, isStatic);
+            var method = valueSource.Method ?? FindUseMethod(valueSource.Use!, valueType, isStatic);
             if (method is null)
             {
-                Report(Diagnostics.InvalidUseMethod, valueSource.Location ?? Origin, valueSource.Use, Display(valueType));
+                Report(Diagnostics.InvalidUseMethod, valueSource.Location ?? Origin, valueSource.Use!, Display(valueType));
                 return null;
             }
 
-            var call = $"{Identifier(method.Name)}({current})";
-            result = Convert(call, method.ReturnType, targetType, isStatic, depth: 0, notNull: true);
+            // A generated mapping method must share this call's reference tracker
+            var call = _coreMethods.TryGetValue(method, out var core)
+                ? $"{core}({current}, refs)"
+                : $"{Identifier(method.Name)}({current})";
+            result = ConvertCall(call, method.ReturnType, targetType, isStatic);
             if (result is null)
             {
                 Report(Diagnostics.NoConversion, valueSource.Location ?? Origin,
@@ -464,6 +491,21 @@ internal sealed class MapperEmitter : MappingEmitterBase
         }
 
         return result;
+    }
+
+    /// <summary>Converts a method's result, calling the method once and leaving a null result unconverted.</summary>
+    private string? ConvertCall(string call, ITypeSymbol returnType, ITypeSymbol targetType, bool isStatic)
+    {
+        var direct = Convert(call, returnType, targetType, isStatic, depth: 0, notNull: true);
+        var underlying = NullableUnderlying(returnType);
+        var canBeNull = underlying is not null
+                        || (returnType.IsReferenceType && returnType.NullableAnnotation != NullableAnnotation.NotAnnotated);
+        if (direct is null || direct == call || !canBeNull)
+            return direct;
+
+        var value = $"__value{_valueIndex++}";
+        var converted = Convert(value, underlying ?? returnType, targetType, isStatic, depth: 0, notNull: true);
+        return converted is null ? null : $"({call} is {{ }} {value} ? {converted} : default)";
     }
 
     /// <summary>Objects are mapped member by member; collections and simple values are converted.</summary>
@@ -549,12 +591,52 @@ internal sealed class MapperEmitter : MappingEmitterBase
         return config;
     }
 
+    private static bool IsTargetMember(string name, List<TargetMember> targetMembers, List<IMethodSymbol> constructors) =>
+        targetMembers.Any(m => m.Name == name)
+        || constructors.Any(c => c.Parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
+
+    private void ReportMapTo(MapToMethod mapTo, string reason) =>
+        Report(Diagnostics.InvalidMapTo, mapTo.Location, mapTo.Target, mapTo.Method.Name, reason);
+
+    private void ValidateMapTo(ITypeSymbol source, List<TargetMember> targetMembers, List<IMethodSymbol> constructors, bool isStatic)
+    {
+        foreach (var mapTo in _mapTo.Where(m => Accepts(m, source) && IsTargetMember(m.Target, targetMembers, constructors)))
+        {
+            mapTo.Used = true;
+
+            if (isStatic && !mapTo.Method.IsStatic)
+                ReportMapTo(mapTo, "it must be static, because it's needed by a static mapping");
+            else if (FindMapTo(mapTo.Target, source, isStatic, StringComparison.Ordinal, out var ambiguous) is { } chosen
+                     && ambiguous && chosen != mapTo)
+                ReportMapTo(mapTo, $"'{chosen.Method.Name}' also maps that member from '{Display(source)}'");
+        }
+    }
+
+    /// <summary>Whether a source object can be passed to the method as it is (the same type, a base type or an interface).</summary>
+    private bool Accepts(MapToMethod mapTo, ITypeSymbol source)
+    {
+        var conversion = Compilation.ClassifyConversion(source, mapTo.Method.Parameters[0].Type);
+        return conversion.IsIdentity || (conversion.IsImplicit && (conversion.IsReference || conversion.IsBoxing));
+    }
+
+    /// <summary>The [MapTo] method for a target member, preferring the one whose parameter is closest to the source type.</summary>
+    private MapToMethod? FindMapTo(string targetName, ITypeSymbol source, bool isStatic, StringComparison comparison, out bool ambiguous)
+    {
+        var matches = _mapTo
+            .Where(m => string.Equals(m.Target, targetName, comparison) && (!isStatic || m.Method.IsStatic) && Accepts(m, source))
+            .ToList();
+
+        var best = matches.FirstOrDefault(m => matches.All(other => other == m
+            || (Accepts(other, m.Method.Parameters[0].Type) && !Same(other.Method.Parameters[0].Type, m.Method.Parameters[0].Type))));
+
+        ambiguous = best is null && matches.Count > 0;
+        return best ?? matches.FirstOrDefault();
+    }
+
     private void ValidateConfig(MappingConfig config, ITypeSymbol source, ITypeSymbol target,
         List<TargetMember> targetMembers, List<IMethodSymbol> constructors)
     {
-        bool IsTarget(string name) =>
-            targetMembers.Any(m => m.Name == name)
-            || constructors.Any(c => c.Parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
+        bool IsTarget(string name) => IsTargetMember(name, targetMembers, constructors);
 
         foreach (var mapping in config.Mappings)
         {
@@ -581,10 +663,10 @@ internal sealed class MapperEmitter : MappingEmitterBase
 
     /// <summary>
     /// Finds where a target member's value comes from, in priority order: [MapPropertyFromSource],
-    /// [MapProperty], a same-named source member, then a flattened path (AddressStreet -> Address.Street).
+    /// [MapProperty], a [MapTo] method, a same-named source member, then a flattened path (AddressStreet -> Address.Street).
     /// </summary>
     private ValueSource? ResolveValue(string targetName, ITypeSymbol sourceType, Dictionary<string, SourceMember> sourceMembers,
-        MappingConfig config, bool ignoreCase)
+        MappingConfig config, bool isStatic, bool ignoreCase)
     {
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -598,6 +680,9 @@ internal sealed class MapperEmitter : MappingEmitterBase
             var mappedPath = ResolvePath(sourceType, mapping.Source);
             return mappedPath is null ? null : new ValueSource(mappedPath, mapping.Use, mapping.Location);
         }
+
+        if (FindMapTo(targetName, sourceType, isStatic, comparison, out _) is { } mapTo)
+            return new ValueSource(Array.Empty<SourceMember>(), null, mapTo.Location, mapTo.Method);
 
         var member = FindMember(sourceMembers, targetName, comparison);
         if (member is not null)
@@ -635,8 +720,28 @@ internal sealed class MapperEmitter : MappingEmitterBase
     /// <summary>A private generated method: an auto-mapped nested pair, or a declared method's reference-tracking core.</summary>
     private sealed record MappingMethod(string Name, ITypeSymbol Source, ITypeSymbol Target, bool IsStatic, Location? Origin, MappingConfig Config);
 
-    /// <summary>Where a target value comes from: a member path (empty = the whole source), optionally through a Use method.</summary>
-    private sealed record ValueSource(IReadOnlyList<SourceMember> Path, string? Use, Location? Location);
+    /// <summary>
+    /// Where a target value comes from: a member path (empty = the whole source), optionally through a Use method
+    /// (found by name) or a [MapTo] method.
+    /// </summary>
+    private sealed record ValueSource(IReadOnlyList<SourceMember> Path, string? Use, Location? Location, IMethodSymbol? Method = null);
+
+    private sealed class MapToMethod
+    {
+        public MapToMethod(IMethodSymbol method, string target, Location? location)
+        {
+            Method = method;
+            Target = target;
+            Location = location;
+        }
+
+        public IMethodSymbol Method { get; }
+        public string Target { get; }
+        public Location? Location { get; }
+
+        /// <summary>Whether any mapping has this source and target member.</summary>
+        public bool Used { get; set; }
+    }
 
     private sealed record PropertyMapping(string Source, string Target, string? Use, Location? Location);
 
