@@ -1,0 +1,24 @@
+<Project>
+
+  <!-- These projects install the built packages, as a user would, so they catch packaging faults the unit tests can't.
+       They aren't in the solution, as the packages have to exist first. See "Building and releasing" in README.md. -->
+  <PropertyGroup>
+    <TestFramework Condition="'$(TestFramework)' == ''">net10.0</TestFramework>
+    <TargetFramework>$(TestFramework)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- .NET Framework projects default to C# 7.3 -->
+    <LangVersion Condition="'$(TestFramework)' == 'net48'">latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <!-- Any warning in generated code or the packages, including when trimming, is a failure -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Shared.cs" />
+  </ItemGroup>
+
+</Project>

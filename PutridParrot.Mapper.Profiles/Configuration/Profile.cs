@@ -55,8 +55,8 @@ public abstract class Profile : IProfileExpression
 
     public IMappingExpression<TSource, TDestination> CreateMap<TSource, TDestination>() =>
         throw new InvalidOperationException(
-            $"CreateMap<{typeof(TSource).Name}, {typeof(TDestination).Name}>() was not replaced by the PutridParrot.Mapper " +
-            "source generator. Make sure this project references the PutridParrot.Mapper package (which enables the generator " +
+            $"CreateMap<{typeof(TSource).Name}, {typeof(TDestination).Name}>() was not replaced by the PutridParrot.Mapper.Profiles " +
+            "source generator. Make sure this project references the PutridParrot.Mapper.Profiles package (which enables the generator " +
             "and adds 'PutridParrot.Mapper.Generated' to InterceptorsNamespaces) and builds with the .NET 9.0.200 SDK or later. " +
             "Open generic maps (CreateMap(typeof(...), typeof(...))) are not supported.");
 

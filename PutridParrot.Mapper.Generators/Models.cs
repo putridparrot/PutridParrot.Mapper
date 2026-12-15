@@ -13,7 +13,7 @@ internal sealed record MapperResult(string HintName, string? Source, EquatableAr
 
 /// <summary>
 /// Generated members for one intercepted call site (CreateMap or Map). <see cref="Code"/> uses
-/// <see cref="ProfileMapEmitter.SitePlaceholder"/> in member names; it's replaced by the site's index when combined.
+/// ProfileMapEmitter.SitePlaceholder in member names; it's replaced by the site's index when combined.
 /// </summary>
 internal sealed record SiteResult(string? Code, EquatableArray<DiagnosticInfo> Diagnostics);
 

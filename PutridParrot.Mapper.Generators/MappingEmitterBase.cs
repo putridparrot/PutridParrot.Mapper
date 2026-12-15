@@ -8,8 +8,8 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace PutridParrot.Mapper.Generators;
 
 /// <summary>
-/// Type analysis and value conversion shared by the [Mapper] attribute front end (<see cref="MapperEmitter"/>)
-/// and the AutoMapper-style Profile front end (<see cref="ProfileMapEmitter"/>). Derived classes supply the
+/// Type analysis and value conversion shared by the [Mapper] attribute front end (MapperEmitter)
+/// and the AutoMapper-style Profile front end (ProfileMapEmitter, in PutridParrot.Mapper.Profiles.Generators). Derived classes supply the
 /// behaviour that differs between them through the protected virtual hooks.
 /// </summary>
 internal abstract class MappingEmitterBase
@@ -20,7 +20,7 @@ internal abstract class MappingEmitterBase
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     protected static readonly string GeneratedCodeAttribute =
-        $"[global::System.CodeDom.Compiler.GeneratedCode(\"PutridParrot.Mapper.Generators\", \"{typeof(MappingEmitterBase).Assembly.GetName().Version}\")]";
+        $"[global::System.CodeDom.Compiler.GeneratedCode(\"{typeof(MappingEmitterBase).Assembly.GetName().Name}\", \"{typeof(MappingEmitterBase).Assembly.GetName().Version}\")]";
 
     private readonly ISymbol _accessibleWithin;
     private readonly List<DiagnosticInfo> _diagnostics = new();

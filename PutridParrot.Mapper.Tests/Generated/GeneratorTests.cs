@@ -6,12 +6,12 @@ using PutridParrot.Mapper.Generators;
 namespace PutridParrot.Mapper.Tests.Generated;
 
 /// <summary>
-/// Drives the generator over source snippets to check diagnostics and incremental caching.
+/// Drives both generators over source snippets to check diagnostics and incremental caching.
 /// </summary>
 [TestFixture]
 public class GeneratorTests
 {
-    // As build/PutridParrot.Mapper.props sets for consumers
+    // As build/PutridParrot.Mapper.Profiles.props sets for consumers
     private static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(LanguageVersion.Latest)
         .WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "PutridParrot.Mapper.Generated")]);
 
@@ -19,6 +19,7 @@ public class GeneratorTests
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator)
         .Append(typeof(MapperAttribute).Assembly.Location)
+        .Append(typeof(Profile).Assembly.Location)
         .Distinct()
         .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
         .ToImmutableArray();
@@ -791,15 +792,16 @@ public class GeneratorTests
             """);
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new MapperGenerator().AsSourceGenerator()],
+            [new MapperGenerator().AsSourceGenerator(), new ProfileGenerator().AsSourceGenerator()],
             parseOptions: ParseOptions,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
 
         driver = driver.RunGenerators(compilation);
         driver = driver.RunGenerators(compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText("class Unrelated { }", ParseOptions)));
 
-        var outputs = driver.GetRunResult().Results.Single()
-            .TrackedOutputSteps.SelectMany(step => step.Value)
+        var outputs = driver.GetRunResult().Results
+            .SelectMany(result => result.TrackedOutputSteps)
+            .SelectMany(step => step.Value)
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToArray();
@@ -821,7 +823,7 @@ public class GeneratorTests
 
     private static GeneratorRun Run(string source)
     {
-        GeneratorDriver driver = CSharpGeneratorDriver.Create([new MapperGenerator().AsSourceGenerator()], parseOptions: ParseOptions);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new MapperGenerator().AsSourceGenerator(), new ProfileGenerator().AsSourceGenerator()], parseOptions: ParseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(CreateCompilation(source), out var output, out var diagnostics);
 
         var generated = driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray();

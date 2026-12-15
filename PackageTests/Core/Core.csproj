@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PutridParrot.Mapper on its own -->
+  <ItemGroup>
+    <PackageReference Include="PutridParrot.Mapper" Version="$(MapperVersion)" />
+  </ItemGroup>
+
+  <!-- It mustn't bring any other library with it -->
+  <Target Name="CheckNoDependencies" AfterTargets="ResolvePackageAssets">
+    <Error Condition="'%(RuntimeCopyLocalItems.NuGetPackageId)' != '' and '%(RuntimeCopyLocalItems.NuGetPackageId)' != 'PutridParrot.Mapper'"
+           Text="PutridParrot.Mapper should have no dependencies, but %(RuntimeCopyLocalItems.NuGetPackageId) came with it." />
+  </Target>
+
+</Project>

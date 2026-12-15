@@ -1,24 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <!-- Source generators must target netstandard2.0 to load in every compiler host (dotnet build, VS, Rider) -->
-    <TargetFramework>netstandard2.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
-    <Nullable>enable</Nullable>
-    <IsRoslynComponent>true</IsRoslynComponent>
-    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
-    <IsPackable>false</IsPackable>
-    <!-- It ships inside the main package, so its symbols do too -->
-    <DebugType>embedded</DebugType>
-    <!-- RS2008: analyzer release tracking (AnalyzerReleases.*.md) isn't used; diagnostic IDs are listed in README.md.
-         RSEXPERIMENTAL002: the interceptor location APIs are flagged experimental in Roslyn 4.12, though interceptors are stable. -->
-    <NoWarn>$(NoWarn);RS2008;RSEXPERIMENTAL002</NoWarn>
-  </PropertyGroup>
+  <Import Project="..\Generator.props" />
 
   <ItemGroup>
-    <!-- 4.12 = VS 2022 17.12 / .NET 9 SDK; the minimum host (needed for GetInterceptableLocation) -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" PrivateAssets="all" />
+    <!-- The minimum host: 4.8 = VS 2022 17.8 / .NET 8 SDK -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

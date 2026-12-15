@@ -56,7 +56,11 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - run: dotnet pack PutridParrot.Mapper/PutridParrot.Mapper.csproj -c Release -o artifacts -p:Version=$VERSION
+      - name: Pack
+        run: |
+          for project in PutridParrot.Mapper PutridParrot.Mapper.Profiles; do
+            dotnet pack "$project/$project.csproj" -c Release -o artifacts -p:Version="$VERSION"
+          done
         env:
           VERSION: ${{ steps.version.outputs.version }}
       - uses: actions/upload-artifact@v7
@@ -65,25 +69,26 @@ jobs:
           path: artifacts
           if-no-files-found: error
 
-  # Installs the package as a user would
+  # Installs the packages as a user would. Core is PutridParrot.Mapper alone; Profiles is PutridParrot.Mapper.Profiles.
   package-test:
     needs: pack
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: .NET 10, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0 }
-          - { name: .NET Framework 4.8, os: windows-latest, sdk: 10.0.x, framework: net48 }
-          # The oldest SDK the README promises
-          - { name: Oldest SDK, os: ubuntu-latest, sdk: 9.0.200, framework: net9.0 }
-          - { name: Native AOT, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, publish: -p:PublishAot=true }
-          - { name: Trimmed, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, publish: -p:PublishTrimmed=true --self-contained }
+          - { name: .NET 10, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, projects: Core Profiles }
+          - { name: .NET Framework 4.8, os: windows-latest, sdk: 10.0.x, framework: net48, projects: Core Profiles }
+          # The oldest SDKs the README promises
+          - { name: Core on oldest SDK, os: ubuntu-latest, sdk: 8.0.100, framework: net8.0, projects: Core, exact: true }
+          - { name: Profiles on oldest SDK, os: ubuntu-latest, sdk: 9.0.200, framework: net9.0, projects: Profiles, exact: true }
+          - { name: Native AOT, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, projects: Core Profiles, publish: -p:PublishAot=true }
+          - { name: Trimmed, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, projects: Core Profiles, publish: -p:PublishTrimmed=true --self-contained }
     name: package-test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
-        working-directory: PutridParrot.Mapper.PackageTest
+        working-directory: PackageTests
     env:
       MapperVersion: ${{ needs.pack.outputs.version }}
       TestFramework: ${{ matrix.framework }}
@@ -96,20 +101,24 @@ jobs:
         with:
           name: package
           path: artifacts
-      - name: Use exactly the oldest SDK
-        if: matrix.sdk == '9.0.200'
+      - name: Use exactly this SDK
+        if: matrix.exact
         run: |
-          dotnet new globaljson --sdk-version 9.0.200 --roll-forward disable
+          dotnet new globaljson --sdk-version ${{ matrix.sdk }} --roll-forward disable
           dotnet --version
       - name: Run
         if: ${{ !matrix.publish }}
-        run: dotnet run -c Release
+        run: |
+          for project in ${{ matrix.projects }}; do
+            (cd $project && dotnet run -c Release)
+          done
       - name: Publish and run
         if: ${{ matrix.publish }}
         run: |
-          dotnet publish -c Release --use-current-runtime -o ../package-test-output ${{ matrix.publish }}
-          ../package-test-output/PutridParrot.Mapper.PackageTest
-
+          for project in ${{ matrix.projects }}; do
+            dotnet publish $project -c Release --use-current-runtime -o ../package-test-output/$project ${{ matrix.publish }}
+            ../package-test-output/$project/$project
+          done
   # Only for version tags. Needs the NUGET_API_KEY repository secret.
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -125,7 +134,7 @@ jobs:
         with:
           name: package
           path: artifacts
-      - name: Push to nuget.org (the symbols package goes with it)
+      - name: Push to nuget.org (the symbols packages go with them)
         run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}

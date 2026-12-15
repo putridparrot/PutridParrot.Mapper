@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Generator>PutridParrot.Mapper.Profiles.Generators</Generator>
+    <!-- The same namespace as PutridParrot.Mapper, so one using covers both -->
+    <RootNamespace>PutridParrot.Mapper</RootNamespace>
+    <Description>AutoMapper-style API for PutridParrot.Mapper (Profile, CreateMap, IMapper, ProjectTo, dependency injection) whose mappings are generated at compile time by a source generator: no reflection, trimming and Native AOT safe.</Description>
+    <PackageTags>mapper;mapping;automapper;objectmapper;profile;source-generator;aot</PackageTags>
+  </PropertyGroup>
+
+  <Import Project="..\Package.props" />
+
+  <ItemGroup>
+    <!-- PrivateAssets="none" passes on PutridParrot.Mapper's generator, so this package also supports [Mapper] classes -->
+    <ProjectReference Include="..\PutridParrot.Mapper\PutridParrot.Mapper.csproj" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Enables the generator's interceptors in consuming projects (and in projects that reference them) -->
+    <None Include="build\PutridParrot.Mapper.Profiles.props" Pack="true" PackagePath="build;buildTransitive" />
+  </ItemGroup>
+
+</Project>

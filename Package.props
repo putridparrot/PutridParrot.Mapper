@@ -1,0 +1,39 @@
+<Project>
+
+  <!-- Shared by the projects that become NuGet packages. Each sets Generator to the project whose source generator it ships. -->
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Marks the assembly trimmable and runs the trimming and AOT analyzers over it -->
+    <IsAotCompatible Condition="'$(TargetFramework)' == 'net10.0'">true</IsAotCompatible>
+
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The doc comments, for IntelliSense. CS1591: not every public member needs one. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Symbols go to nuget.org; with Source Link (built into the SDK) users can step into the source -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- Checks the target frameworks' APIs agree. After the first release, set PackageValidationBaselineVersion
+         to also catch breaking changes. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build the generator first, but don't reference it or run it against this library -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)$(Generator)\$(Generator).csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <!-- Ship the generator inside the package so consumers get it automatically -->
+    <None Include="$(MSBuildThisFileDirectory)$(Generator)\bin\$(Configuration)\netstandard2.0\$(Generator).dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+</Project>

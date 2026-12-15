@@ -16,7 +16,7 @@ namespace System.Runtime.CompilerServices
 
 namespace PutridParrot.Mapper.Generated
 {
-    [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Generators", "VERSION")]
+    [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Profiles.Generators", "VERSION")]
     file static class GeneratedMaps
     {
         [global::System.Runtime.CompilerServices.InterceptsLocationAttribute(1, "9MzJEhB89fh4tvTr/mpcN2wDAAA=")]

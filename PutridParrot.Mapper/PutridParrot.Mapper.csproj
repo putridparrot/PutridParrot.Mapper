@@ -1,53 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- netstandard2.0 so the attributes (and legacy runtime mapper) reach .NET Framework and older .NET consumers -->
-    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
-    <LangVersion>latest</LangVersion>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <!-- Marks the assembly trimmable and runs the trimming and AOT analyzers over it -->
-    <IsAotCompatible Condition="'$(TargetFramework)' == 'net10.0'">true</IsAotCompatible>
+    <Generator>PutridParrot.Mapper.Generators</Generator>
+    <Description>Object mapper for [Mapper] partial classes, implemented at compile time by a source generator: plain method calls with no reflection or dependencies, trimming and Native AOT safe. For an AutoMapper-style API, see PutridParrot.Mapper.Profiles.</Description>
+    <PackageTags>mapper;mapping;objectmapper;source-generator;aot</PackageTags>
   </PropertyGroup>
 
-  <PropertyGroup>
-    <PackageId>PutridParrot.Mapper</PackageId>
-    <Description>Object mapper whose mappings are generated at compile time by a source generator: no reflection, trimming and Native AOT safe.</Description>
-    <PackageTags>mapper;mapping;automapper;objectmapper;source-generator;aot</PackageTags>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <!-- The doc comments, for IntelliSense. CS1591: not every public member needs one. -->
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <!-- Symbols go to nuget.org; with Source Link (built into the SDK) users can step into the source -->
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-    <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <EmbedUntrackedSources>true</EmbedUntrackedSources>
-    <!-- Checks the target frameworks' APIs agree. After the first release, set PackageValidationBaselineVersion
-         to also catch breaking changes. -->
-    <EnablePackageValidation>true</EnablePackageValidation>
-  </PropertyGroup>
-
-  <ItemGroup>
-    <None Include="..\README.md" Pack="true" PackagePath="\" Visible="false" />
-    <!-- Enables the generator's interceptors in consuming projects (and in projects that reference them) -->
-    <None Include="build\PutridParrot.Mapper.props" Pack="true" PackagePath="build;buildTransitive" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- Build the generator first, but don't reference it or run it against this library -->
-    <ProjectReference Include="..\PutridParrot.Mapper.Generators\PutridParrot.Mapper.Generators.csproj"
-                      ReferenceOutputAssembly="false" PrivateAssets="all" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- Ship the generator inside the package so consumers get it automatically -->
-    <None Include="..\PutridParrot.Mapper.Generators\bin\$(Configuration)\netstandard2.0\PutridParrot.Mapper.Generators.dll"
-          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-  </ItemGroup>
+  <Import Project="..\Package.props" />
 
 </Project>

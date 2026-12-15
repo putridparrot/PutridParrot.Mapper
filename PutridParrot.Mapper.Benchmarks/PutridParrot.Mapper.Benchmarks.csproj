@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- What the NuGet package does for consumers: enables the generator's interceptors -->
-  <Import Project="..\PutridParrot.Mapper\build\PutridParrot.Mapper.props" />
+  <Import Project="..\PutridParrot.Mapper.Profiles\build\PutridParrot.Mapper.Profiles.props" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -22,8 +22,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\PutridParrot.Mapper\PutridParrot.Mapper.csproj" />
+    <ProjectReference Include="..\PutridParrot.Mapper.Profiles\PutridParrot.Mapper.Profiles.csproj" />
     <ProjectReference Include="..\PutridParrot.Mapper.Generators\PutridParrot.Mapper.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\PutridParrot.Mapper.Profiles.Generators\PutridParrot.Mapper.Profiles.Generators.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

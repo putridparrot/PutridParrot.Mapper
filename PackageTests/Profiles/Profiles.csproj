@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Only PutridParrot.Mapper.Profiles is referenced: it has to bring PutridParrot.Mapper and its generator with it -->
+  <ItemGroup>
+    <PackageReference Include="PutridParrot.Mapper.Profiles" Version="$(MapperVersion)" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+  </ItemGroup>
+
+</Project>
