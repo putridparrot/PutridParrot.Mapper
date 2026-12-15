@@ -274,3 +274,26 @@ Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Ben
 | PPM015 | Warning | A `[Mapper]` projection leaves a recursive member null |
 
 All of them can be suppressed with `#pragma warning disable` or configured in `.editorconfig`.
+
+## Building and releasing
+
+```shell
+dotnet test PutridParrot.Mapper.slnx
+```
+
+**Package test:** `PutridParrot.Mapper.PackageTest` installs the built package as a user would. Use a new version each
+time, as NuGet caches packages by version:
+
+```shell
+dotnet pack PutridParrot.Mapper -c Release -o artifacts -p:Version=0.0.0-local.1
+cd PutridParrot.Mapper.PackageTest
+dotnet run -p:MapperVersion=0.0.0-local.1                              # -p:TestFramework=net48 for .NET Framework
+```
+
+**Releasing:** push a version tag (`git tag v1.2.3`, then `git push origin v1.2.3`). CI tests the package, publishes it
+to nuget.org using the `NUGET_API_KEY` repository secret, and creates a GitHub release. A suffix such as
+`v1.2.3-preview.1` makes it a prerelease.
+
+## Licence
+
+[MIT](https://github.com/putridparrot/PutridParrot.Mapper/blob/main/LICENSE)

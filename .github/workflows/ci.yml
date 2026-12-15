@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build PutridParrot.Mapper.slnx -c Release
+      - run: dotnet test PutridParrot.Mapper.slnx -c Release --no-build
+
+  pack:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            version="0.0.0-ci.$GITHUB_RUN_NUMBER"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$version' isn't a version such as 1.2.3 or 1.2.3-preview.1"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: dotnet pack PutridParrot.Mapper/PutridParrot.Mapper.csproj -c Release -o artifacts -p:Version=$VERSION
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: artifacts
+          if-no-files-found: error
+
+  # Installs the package as a user would
+  package-test:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: .NET 10, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0 }
+          - { name: .NET Framework 4.8, os: windows-latest, sdk: 10.0.x, framework: net48 }
+          # The oldest SDK the README promises
+          - { name: Oldest SDK, os: ubuntu-latest, sdk: 9.0.200, framework: net9.0 }
+          - { name: Native AOT, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, publish: -p:PublishAot=true }
+          - { name: Trimmed, os: ubuntu-latest, sdk: 10.0.x, framework: net10.0, publish: -p:PublishTrimmed=true --self-contained }
+    name: package-test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: PutridParrot.Mapper.PackageTest
+    env:
+      MapperVersion: ${{ needs.pack.outputs.version }}
+      TestFramework: ${{ matrix.framework }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: artifacts
+      - name: Use exactly the oldest SDK
+        if: matrix.sdk == '9.0.200'
+        run: |
+          dotnet new globaljson --sdk-version 9.0.200 --roll-forward disable
+          dotnet --version
+      - name: Run
+        if: ${{ !matrix.publish }}
+        run: dotnet run -c Release
+      - name: Publish and run
+        if: ${{ matrix.publish }}
+        run: |
+          dotnet publish -c Release --use-current-runtime -o ../package-test-output ${{ matrix.publish }}
+          ../package-test-output/PutridParrot.Mapper.PackageTest
+
+  # Only for version tags. Needs the NUGET_API_KEY repository secret.
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [ test, pack, package-test ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: artifacts
+      - name: Push to nuget.org (the symbols package goes with it)
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      - name: Create GitHub release
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --generate-notes $PRERELEASE
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}

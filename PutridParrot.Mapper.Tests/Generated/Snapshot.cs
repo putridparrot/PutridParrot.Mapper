@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace PutridParrot.Mapper.Tests.Generated;
 
@@ -12,6 +13,9 @@ internal static class Snapshot
     {
         var path = Path.Combine(Path.GetDirectoryName(callerPath)!, "Snapshots", name + ".txt");
         actual = actual.Replace("\r\n", "\n");
+
+        // The generator's version changes with every release
+        actual = Regex.Replace(actual, @"(GeneratedCode\(""[^""]+"", "")[\d.]+", "${1}VERSION");
 
         var update = Environment.GetEnvironmentVariable("UPDATE_SNAPSHOTS") == "1";
         if (update || !File.Exists(path))

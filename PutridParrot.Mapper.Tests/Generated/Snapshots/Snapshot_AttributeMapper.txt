@@ -5,7 +5,7 @@ namespace Sample
 {
     partial class OrderMapper
     {
-        [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Generators", "1.0.0.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Generators", "VERSION")]
         public partial global::Sample.OrderDto Map(global::Sample.Order source)
         {
             if (source is null) throw new global::System.ArgumentNullException(nameof(source));
@@ -19,7 +19,7 @@ namespace Sample
             };
         }
 
-        [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Generators", "1.0.0.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("PutridParrot.Mapper.Generators", "VERSION")]
         private global::Sample.LineDto MapLineToLineDto(global::Sample.Line source)
         {
             return new global::Sample.LineDto()

@@ -1,0 +1,17 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- Released versions come from the tag (v1.2.3), which CI passes as Version -->
+    <VersionPrefix>0.1.0</VersionPrefix>
+
+    <Authors>Mark Timmings</Authors>
+    <Copyright>Copyright (c) 2026 Mark Timmings</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/putridparrot/PutridParrot.Mapper</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/putridparrot/PutridParrot.Mapper</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+</Project>

@@ -8,6 +8,8 @@
     <IsRoslynComponent>true</IsRoslynComponent>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsPackable>false</IsPackable>
+    <!-- It ships inside the main package, so its symbols do too -->
+    <DebugType>embedded</DebugType>
     <!-- RS2008: analyzer release tracking (AnalyzerReleases.*.md) isn't used; diagnostic IDs are listed in README.md.
          RSEXPERIMENTAL002: the interceptor location APIs are flagged experimental in Roslyn 4.12, though interceptors are stable. -->
     <NoWarn>$(NoWarn);RS2008;RSEXPERIMENTAL002</NoWarn>

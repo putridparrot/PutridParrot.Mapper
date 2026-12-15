@@ -15,6 +15,17 @@
     <Description>Object mapper whose mappings are generated at compile time by a source generator: no reflection, trimming and Native AOT safe.</Description>
     <PackageTags>mapper;mapping;automapper;objectmapper;source-generator;aot</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The doc comments, for IntelliSense. CS1591: not every public member needs one. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Symbols go to nuget.org; with Source Link (built into the SDK) users can step into the source -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- Checks the target frameworks' APIs agree. After the first release, set PackageValidationBaselineVersion
+         to also catch breaking changes. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
 
   <ItemGroup>
