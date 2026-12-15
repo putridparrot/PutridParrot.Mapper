@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!-- What the NuGet package does for consumers: enables the generator's interceptors -->
   <Import Project="..\PutridParrot.Mapper\build\PutridParrot.Mapper.props" />
@@ -9,6 +9,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- CI builds replace source paths with /_/, but the snapshot tests find their files through them -->
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
     <!-- Write generated mapper source to obj/Generated so it can be inspected -->
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
   </PropertyGroup>
