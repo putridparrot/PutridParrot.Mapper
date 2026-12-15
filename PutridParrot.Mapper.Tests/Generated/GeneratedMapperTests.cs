@@ -97,6 +97,20 @@ public class GeneratedMapperTests
     }
 
     [Test]
+    public void DeclaredCollectionMethod_MapsEachElement()
+    {
+        var people = _basic.MapPeople([new PersonDomain { Name = "a", Age = 1 }, new PersonDomain { Name = "b", Age = 2 }]);
+
+        Assert.That(people.Select(p => (p.Name, p.Age)), Is.EqualTo(new[] { ("a", 1), ("b", 2) }));
+    }
+
+    [Test]
+    public void DeclaredSimpleValueMethod_Converts()
+    {
+        Assert.That(_basic.MapStatus(Status.Completed), Is.EqualTo("Completed"));
+    }
+
+    [Test]
     public void Map_PositionalRecord_ShouldUseConstructor()
     {
         var dto = _basic.MapToRecord(new PersonDomain { Name = "Alice", Age = 41 });

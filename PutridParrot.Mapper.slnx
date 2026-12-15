@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="PutridParrot.Mapper.Benchmarks/PutridParrot.Mapper.Benchmarks.csproj" />
   <Project Path="PutridParrot.Mapper.Generators/PutridParrot.Mapper.Generators.csproj" />
   <Project Path="PutridParrot.Mapper.Tests/PutridParrot.Mapper.Tests.csproj" />
   <Project Path="PutridParrot.Mapper/PutridParrot.Mapper.csproj" />

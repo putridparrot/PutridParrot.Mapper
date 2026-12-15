@@ -1,95 +1,170 @@
 # PutridParrot.Mapper
 
-An object mapper whose mappings are generated at compile time by a Roslyn source generator:
-no reflection, no runtime expression compilation, and safe for trimming and Native AOT.
+An object mapper with an AutoMapper-compatible API whose mappings are generated at compile time by a
+Roslyn source generator: no reflection, no expression compilation, trimming and Native AOT safe.
+Mapping mistakes (unmapped members, impossible conversions) are compiler warnings and errors instead of
+runtime `AssertConfigurationIsValid` failures.
 
-Targets .NET Standard 2.0 and later. Consuming projects need C# 9 or later (for partial methods with return values).
+## Requirements
+
+- .NET 9.0.200 SDK or later (C# interceptors are stable from this release); Visual Studio 2022 17.12 or later
+- C# 11 or later. Projects targeting .NET Framework or .NET Standard default to C# 7.3, so set `<LangVersion>latest</LangVersion>`
+- Targets .NET Standard 2.0, so profiles can live in libraries for any .NET
+
+The package enables the interceptors itself (it adds `PutridParrot.Mapper.Generated` to `InterceptorsNamespaces`).
 
 ## Usage
-
-Declare a `partial` class marked `[Mapper]` with `partial` mapping methods; the generator writes the bodies.
 
 ```csharp
 using PutridParrot.Mapper;
 
+public class OrderProfile : Profile
+{
+    public OrderProfile()
+    {
+        CreateMap<Order, OrderDto>()
+            .ForMember(d => d.CustomerName, o => o.MapFrom(s => s.Customer.FirstName + " " + s.Customer.LastName))
+            .ForMember(d => d.City, o => o.MapFrom(s => s.Customer.Address.City))   // null-safe member path
+            .ForMember(d => d.Notes, o => o.Ignore())
+            .ReverseMap();
+
+        CreateMap<OrderLine, OrderLineDto>();
+    }
+}
+
+// Startup
+services.AddMapper(cfg => cfg.AddProfile<OrderProfile>());    // or services.AddMapper(typeof(OrderProfile)) to scan
+
+// Use
+var dto = mapper.Map<OrderDto>(order);
+var dtos = mapper.Map<List<OrderDto>>(orders);
+mapper.Map(order, existingDto);
+```
+
+Without DI: `var mapper = new MapperConfiguration(cfg => cfg.AddProfile<OrderProfile>()).CreateMapper();`.
+Maps can also be declared inline: `new MapperConfiguration(cfg => cfg.CreateMap<A, B>())`.
+
+### How it works
+
+Each `CreateMap<S, D>()` call, together with the fluent chain after it, is read at compile time and turned
+into a plain C# mapping method. The `CreateMap` call is then intercepted so that, when the profile runs, the
+map is registered with that generated method. Lambdas in the chain (`MapFrom`, `Condition`, `BeforeMap`, ...)
+still run as ordinary delegates; they are never compiled from expression trees.
+
+`mapper.Map<List<OrderDto>>(orders)` calls are intercepted too, so collections are built by generated code
+(this needs the source's static type to be a collection, not `object`). Other `Map` calls look the map up by
+the source's runtime type, as AutoMapper does.
+
+Set `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` to see the generated code under `obj/`.
+
+### Migrating from AutoMapper
+
+1. Replace the AutoMapper package with PutridParrot.Mapper.
+2. Replace `using AutoMapper;` with `using PutridParrot.Mapper;`.
+3. Replace `services.AddAutoMapper(...)` with `services.AddMapper(...)`.
+4. Build, and work through any warnings: they are the problems `AssertConfigurationIsValid` would have found at runtime.
+
+Configure each map in one fluent chain on `CreateMap`. Configuration applied through a stored variable or a
+helper method can't be seen by the generator: it's reported as PPM010, and building the `MapperConfiguration`
+throws.
+
+## Supported configuration
+
+| Map | |
+| --- | --- |
+| `ForMember(d => d.X, o => ...)`, `ForMember("X", o => ...)` | Member options below |
+| `ReverseMap()` | Matches by name and reverses simple `MapFrom(s => s.Y)` renames |
+| `ConstructUsing(...)`, `ConvertUsing(...)` | Delegate overloads |
+| `BeforeMap(...)`, `AfterMap(...)` | |
+| `PreserveReferences()` | Shared references map to one instance, and cycles terminate |
+| `ValidateMemberList(MemberList.None)` | Turns off unmapped-member warnings for the map |
+
+| Member | |
+| --- | --- |
+| `MapFrom(s => ...)`, `MapFrom((s, d) => ...)`, `MapFrom((s, d, m, ctx) => ...)` | A plain member path (`s => s.A.B`, with `!` or `?.` allowed) becomes null-safe member access; anything else runs as a delegate |
+| `MapFrom("A.B")` | |
+| `Ignore()`, `Condition(...)`, `PreCondition(...)`, `NullSubstitute(...)` | |
+
+These behave as they do in AutoMapper:
+
+- **Members:** matched by name, and flattened (`AddressCity` comes from `Address.City`).
+- **Nested objects and collection elements:** mapped through the map configured for their types, looked up at runtime, so the map can live in another profile or another assembly.
+- **Null values:** a `null` collection maps to an empty one, and a `null` source object maps to `null`.
+- **Conversions:**
+  - Enums are matched by name, falling back to the value.
+  - Anything converts to `string`, and `IConvertible` types convert with `System.Convert` (for example `"42"` becomes `42`).
+  - Any implicit conversion the language allows is used.
+- **Records and immutable types:** constructors (including positional records) and `init`/`required` members are supported.
+
+### Query projection (`ProjectTo`)
+
+```csharp
+using PutridParrot.Mapper.QueryableExtensions;
+
+var authors = await db.Authors.ProjectTo<AuthorDto>(mapper.ConfigurationProvider).ToListAsync();
+// or: mapper.ProjectTo<AuthorDto>(db.Authors)
+```
+
+Each map also gets a generated projection expression, so the query provider (for example Entity Framework
+Core) selects only the columns the DTO needs. The projection is built from ordinary C# at compile time and
+assembled without compiling anything at runtime.
+
+- **What translates:**
+  - Conventions, flattening, nested maps and collections.
+  - Enums, numeric and `string` conversions.
+  - `MapFrom` member paths, and `MapFrom` lambdas built from members, operators and static or extension method calls (`s => s.Lines.Sum(l => l.Amount)`). The lambda is copied into the projection.
+- **What can't be projected:** a map that uses `Condition`, `PreCondition`, `NullSubstitute` or `ConvertUsing`, or a `MapFrom` that captures a local variable or uses the destination. `ProjectTo` throws, listing each reason. Such maps still work with `Map`.
+- **Cycles:** a back-reference to a single object (`order.Customer` inside `customer.Orders`) is projected as `null`. A collection that repeats a map already being projected (`node.Children`) throws, because a query can't recurse.
+
+### Not supported (yet)
+
+`Include`/`IncludeBase` (polymorphic map inheritance); `ForPath`, `ForCtorParam`, `ForAllMembers`; resolver
+and converter classes (`IValueResolver`, `ITypeConverter`, `MapFrom<TResolver>()`); naming conventions; value
+transformers; `MaxDepth`; open generic maps; per-call `Items`; `ProjectTo` parameters and explicit expansion;
+merging into existing destination collections; unflattening in `ReverseMap`; flattening from `GetX()` methods.
+
+## Attribute-based mappers
+
+For mappings that need no runtime configuration at all, declare a partial class instead:
+
+```csharp
 [Mapper]
 public partial class ContractMapper
 {
-    // Members with matching names are mapped automatically
-    public partial PersonDto Map(Person source);
-
-    // Differently named members, and nested paths
     [MapProperty(nameof(Contract.ContractId), nameof(ContractDto.Id))]
-    [MapProperty("Customer.Address.City", nameof(ContractDto.City))]
-    // A per-member transform
     [MapProperty(nameof(Contract.Name), nameof(ContractDto.Name), Use = nameof(OrUnknown))]
-    // A member computed from the whole source
     [MapPropertyFromSource(nameof(ContractDto.Summary), Use = nameof(Summarise))]
-    // Members to leave at their default value
     [MapperIgnoreTarget(nameof(ContractDto.AuditTrail))]
     public partial ContractDto Map(Contract source);
 
     private string OrUnknown(string? name) => name ?? "Unknown";
     private string Summarise(Contract contract) => $"{contract.ContractId}: {contract.Name}";
 
-    // Any other single-argument method on the mapper converts every member of those types
+    // Any other single-argument method converts every member of those types
     private string FormatStatus(Status status) => status.ToString().ToUpperInvariant();
 }
 ```
 
-Static mapper classes with `static partial` methods work too.
+Every mapping is a direct method call with no lookup. Nested objects use the mapper's method for that type
+pair, or a generated private one. `[Mapper(PreserveReferences = true)]` handles cyclic graphs. This style is
+stricter than the Profile API: enum members must match by name, a null collection maps to `null`, and there
+is no automatic conversion to `string` or between numeric types beyond what C# allows implicitly.
 
-### Migrating from the runtime mapper
+## Performance
 
-| Runtime `Mapper` | Generated mapper |
-| --- | --- |
-| `CreateMap<A, B>()` | `public partial B Map(A source);` |
-| `.ForMember(d => d.Id, s => s.ContractId)` | `[MapProperty(nameof(A.ContractId), nameof(B.Id))]` |
-| `.ForMemberWithTransform(d => d.Name, s => ...)` | `[MapPropertyFromSource(nameof(B.Name), Use = nameof(Method))]` |
-| `.Ignore(d => d.Amount)` | `[MapperIgnoreTarget(nameof(B.Amount))]` |
-| `mapper.Map<A, B>(a)` | `mapper.Map(a)` |
+Mean time per call, compared with hand-written mapping code (.NET 10, BenchmarkDotNet short job).
+Lower is better.
 
-## What is mapped
+| Scenario | Hand-written | Profile API | `[Mapper]` API | AutoMapper 14 | Mapperly 4.3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flat object | 7 ns | 39 ns | 7 ns | 48 ns | 7 ns |
+| Customer with 10 orders | 84 ns | 206 ns | 109 ns | 207 ns | 90 ns |
+| 100 customers | 9.9 µs | 18.3 µs | 11.7 µs | 18.4 µs | 12.5 µs |
 
-| Source → target | Generated code |
-| --- | --- |
-| Same type | Direct assignment (reference types are not deep-cloned) |
-| Implicit conversion (e.g. `int` → `long`, derived → base) | Direct assignment |
-| `T?` → `T` | `GetValueOrDefault()` |
-| Enum → enum | Matched by member name (`[Flags]` enums are cast by value) |
-| Enum ↔ string | `ToString()` / `Enum.Parse` |
-| Collections (`T[]`, `List<T>`, `IEnumerable<T>`, `IList<T>`, `ICollection<T>`, `IReadOnly*`, `HashSet<T>`, `ISet<T>`) | A new collection, converting elements as needed |
-| Dictionaries (`Dictionary`, `IDictionary`, `IReadOnlyDictionary`) | A new dictionary, converting keys and values as needed |
-| Nested object | Calls the mapper's method for that pair, or generates a private one |
+- **The Profile API** is as fast as AutoMapper, without reflection or runtime compilation. It pays for a map lookup by type at the top-level call, so that maps can live in any profile.
+- **The `[Mapper]` API** compiles to direct method calls, and runs close to hand-written code.
 
-A target member with no same-named source member is **flattened** when its name is a path through
-the source: `AddressStreet` maps from `Address.Street`. Paths, whether flattened or given to
-`[MapProperty]`, are null-safe: a `null` part way along maps as the target's default.
-
-Targets are created with an accessible parameterless constructor plus an object initializer
-(so `init` properties work), or, failing that, the widest constructor whose parameters can all be
-matched to source members by name (positional records).
-
-A `null` nested object or collection maps to `null`. A `null` argument to a declared mapping method
-throws `ArgumentNullException`, unless the parameter is declared nullable (`Source?`), in which case the method returns `null`.
-
-### Shared and cyclic references
-
-By default each reference is mapped independently, so an object graph with a cycle (a child that
-references its parent) recurses until the stack overflows. Opt in to reference tracking for such graphs:
-
-```csharp
-[Mapper(PreserveReferences = true)]
-public partial class TreeMapper
-{
-    public partial NodeDto Map(Node source);
-}
-```
-
-Within one call, each source object then maps to exactly one target instance, so cycles and shared
-references are reproduced in the result. Each target is registered before its settable members are
-mapped. A cycle that passes through a constructor parameter or an `init`-only member can't be
-preserved, because those are assigned before the target exists.
+Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Benchmarks -- --filter *`.
 
 ## Diagnostics
 
@@ -98,17 +173,13 @@ preserved, because those are assigned before the target exists.
 | PPM001 | Error | Mapping method must have one by-value parameter and a non-void return type |
 | PPM002 | Warning | Target member has no matching source member |
 | PPM003 | Error | No conversion between a source and target member's types |
-| PPM004 | Error | `[MapProperty]` / `[MapPropertyFromSource]` / `[MapperIgnoreTarget]` names an unknown member or path |
-| PPM005 | Error | Target type has no usable constructor |
-| PPM006 | Error | Mapper class (and any containing types) must be `partial` |
-| PPM007 | Error | Mapper classes cannot be generic |
-| PPM008 | Warning | Source enum member has no same-named member in the target enum |
+| PPM004 | Error | Configuration names an unknown member or path |
+| PPM005 | Error | Target type has no usable constructor (Profile maps: add `ConstructUsing`) |
+| PPM006 | Error | `[Mapper]` class (and any containing types) must be `partial` |
+| PPM007 | Error | `[Mapper]` classes cannot be generic |
+| PPM008 | Warning | Source enum member has no same-named member in the target enum (`[Mapper]` only) |
 | PPM009 | Error | `Use` doesn't name a suitable single-argument method on the mapper |
+| PPM010 | Warning | Configuration the generator can't analyze (it won't be applied) |
+| PPM011 | Error | A type in `CreateMap` is private or protected, so generated code can't reach it |
 
-Set `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` in your project to see the
-generated code under `obj/`.
-
-## Legacy runtime mapper
-
-`Mapper.Map<TSource, TDestination>()` with `CreateMap().ForMember(...)` is the original reflection
-and expression-tree based mapper. It still works but is marked `[Obsolete]`; use the table above to migrate.
+All of them can be suppressed with `#pragma warning disable` or configured in `.editorconfig`.

@@ -1,53 +1,52 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
-namespace PutridParrot.Mapper
+namespace PutridParrot.Mapper;
+
+/// <summary>
+/// Records the objects already mapped during one call to a mapper declared with
+/// <c>[Mapper(PreserveReferences = true)]</c>. Used by generated code.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class ReferenceTracker
 {
-    /// <summary>
-    /// Records the objects already mapped during one call to a mapper declared with
-    /// <c>[Mapper(PreserveReferences = true)]</c>. Used by generated code.
-    /// </summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public sealed class ReferenceTracker
+    private readonly Dictionary<Key, object> _mapped = new(KeyComparer.Instance);
+
+    public bool TryGet<TTarget>(object source, out TTarget target)
     {
-        private readonly Dictionary<Key, object> _mapped = new(KeyComparer.Instance);
-
-        public bool TryGet<TTarget>(object source, out TTarget target)
+        if (_mapped.TryGetValue(new Key(source, typeof(TTarget)), out var existing))
         {
-            if (_mapped.TryGetValue(new Key(source, typeof(TTarget)), out var existing))
-            {
-                target = (TTarget)existing;
-                return true;
-            }
-
-            target = default!;
-            return false;
+            target = (TTarget)existing;
+            return true;
         }
 
-        public void Add<TTarget>(object source, TTarget target) =>
-            _mapped[new Key(source, typeof(TTarget))] = target!;
+        target = default!;
+        return false;
+    }
 
-        // One source object may legitimately be mapped to several target types
-        private readonly struct Key
+    public void Add<TTarget>(object source, TTarget target) =>
+        _mapped[new Key(source, typeof(TTarget))] = target!;
+
+    // One source object may legitimately be mapped to several target types
+    private readonly struct Key
+    {
+        public Key(object source, Type targetType)
         {
-            public Key(object source, Type targetType)
-            {
-                Source = source;
-                TargetType = targetType;
-            }
-
-            public object Source { get; }
-            public Type TargetType { get; }
+            Source = source;
+            TargetType = targetType;
         }
 
-        // Identity, not Equals: records and value-like classes must not be merged
-        private sealed class KeyComparer : IEqualityComparer<Key>
-        {
-            public static readonly KeyComparer Instance = new();
+        public object Source { get; }
+        public Type TargetType { get; }
+    }
 
-            public bool Equals(Key x, Key y) => ReferenceEquals(x.Source, y.Source) && x.TargetType == y.TargetType;
+    // Identity, not Equals: records and value-like classes must not be merged
+    private sealed class KeyComparer : IEqualityComparer<Key>
+    {
+        public static readonly KeyComparer Instance = new();
 
-            public int GetHashCode(Key key) => RuntimeHelpers.GetHashCode(key.Source) * 31 + key.TargetType.GetHashCode();
-        }
+        public bool Equals(Key x, Key y) => ReferenceEquals(x.Source, y.Source) && x.TargetType == y.TargetType;
+
+        public int GetHashCode(Key key) => RuntimeHelpers.GetHashCode(key.Source) * 31 + key.TargetType.GetHashCode();
     }
 }

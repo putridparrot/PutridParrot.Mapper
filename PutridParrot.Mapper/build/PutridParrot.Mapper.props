@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Lets the generator replace CreateMap/Map calls with generated code (C# interceptors) -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);PutridParrot.Mapper.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+</Project>

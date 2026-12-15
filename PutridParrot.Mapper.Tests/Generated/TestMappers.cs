@@ -15,6 +15,8 @@ public partial class BasicMapper
     public partial PersonRecordDto Map(PersonRecord source);
     public partial DtoWithInitProperties Map(DomainWithInitProperties source);
     public partial PositionalPersonDto MapToRecord(PersonDomain source);
+    public partial List<PersonDto> MapPeople(List<PersonDomain> source);
+    public partial string MapStatus(Status status);
 }
 
 [Mapper]

@@ -3,32 +3,32 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Text;
 
 namespace PutridParrot.Mapper.Generators;
 
 // The incremental pipeline caches on value equality, so nothing flowing out of the
-// transform step may hold symbols, syntax or Locations (which pin the Compilation).
+// transform step may hold symbols or semantic models (which pin the Compilation).
 
 internal sealed record MapperResult(string HintName, string? Source, EquatableArray<DiagnosticInfo> Diagnostics);
 
-internal sealed record DiagnosticInfo(DiagnosticDescriptor Descriptor, LocationInfo? Location, EquatableArray<string> MessageArgs)
+/// <summary>
+/// Generated members for one intercepted call site (CreateMap or Map). <see cref="Code"/> uses
+/// <see cref="ProfileMapEmitter.SitePlaceholder"/> in member names; it's replaced by the site's index when combined.
+/// </summary>
+internal sealed record SiteResult(string? Code, EquatableArray<DiagnosticInfo> Diagnostics);
+
+/// <remarks>
+/// Keeps the real source <see cref="Location"/> rather than a file path and span: only diagnostics located in
+/// the compilation's syntax trees honour #pragma warning disable. Unchanged files keep the same SyntaxTree
+/// instance across compilations, so the location still compares equal and caching isn't affected.
+/// </remarks>
+internal sealed record DiagnosticInfo(DiagnosticDescriptor Descriptor, Location? Location, EquatableArray<string> MessageArgs)
 {
     public static DiagnosticInfo Create(DiagnosticDescriptor descriptor, Location? location, params string[] messageArgs) =>
-        new(descriptor, LocationInfo.From(location), new EquatableArray<string>(messageArgs));
+        new(descriptor, location, new EquatableArray<string>(messageArgs));
 
     public Diagnostic ToDiagnostic() =>
-        Diagnostic.Create(Descriptor, Location?.ToLocation(), MessageArgs.Select(a => (object)a).ToArray());
-}
-
-internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePositionSpan LineSpan)
-{
-    public static LocationInfo? From(Location? location) =>
-        location?.SourceTree is null
-            ? null
-            : new LocationInfo(location.SourceTree.FilePath, location.SourceSpan, location.GetLineSpan().Span);
-
-    public Location ToLocation() => Location.Create(FilePath, Span, LineSpan);
+        Diagnostic.Create(Descriptor, Location, MessageArgs.Select(a => (object)a).ToArray());
 }
 
 internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IEnumerable<T>

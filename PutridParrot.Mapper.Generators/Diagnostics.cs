@@ -59,4 +59,16 @@ internal static class Diagnostics
         "Use method not found or has the wrong signature",
         "Use = '{0}' must name a method on the mapper taking a single '{1}' argument (static if the mapping method is static)",
         Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnsupportedConfiguration = new(
+        "PPM010",
+        "Mapping configuration can't be analyzed",
+        "{0} can't be analyzed by the source generator; the generated map won't include it",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InaccessibleType = new(
+        "PPM011",
+        "Mapped type is not accessible to generated code",
+        "'{0}' must be public or internal to be used in CreateMap (generated code can't reach private or protected types)",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

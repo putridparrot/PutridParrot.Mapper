@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -10,6 +11,7 @@ public sealed class MapperGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // [Mapper] partial classes
         var mappers = context.SyntaxProvider.ForAttributeWithMetadataName(
             MapperAttributeName,
             static (node, _) => node is ClassDeclarationSyntax,
@@ -22,6 +24,23 @@ public sealed class MapperGenerator : IIncrementalGenerator
 
             if (result.Source is not null)
                 spc.AddSource(result.HintName, result.Source);
+        });
+
+        // AutoMapper-style CreateMap / Map call sites, intercepted into one generated file
+        var sites = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => ProfileMapEmitter.IsCandidate(node),
+                static (ctx, ct) => ProfileMapEmitter.Transform(ctx, ct))
+            .Where(static site => site is not null)
+            .Select(static (site, _) => site!)
+            .Collect();
+
+        context.RegisterSourceOutput(sites, static (spc, results) =>
+        {
+            foreach (var diagnostic in results.SelectMany(r => r.Diagnostics))
+                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+
+            if (ProfileMapEmitter.Combine(results) is { } source)
+                spc.AddSource("PutridParrot.Mapper.Interceptors.g.cs", source);
         });
     }
 }

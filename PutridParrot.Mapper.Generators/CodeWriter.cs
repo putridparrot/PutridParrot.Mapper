@@ -7,6 +7,10 @@ internal sealed class CodeWriter
     private readonly StringBuilder _builder = new();
     private int _indent;
 
+    public CodeWriter(int indent = 0) => _indent = indent;
+
+    public int CurrentIndent => _indent;
+
     public CodeWriter Line(string text = "")
     {
         if (text.Length > 0)
@@ -31,6 +35,9 @@ internal sealed class CodeWriter
     public void Indent() => _indent++;
 
     public void Outdent() => _indent--;
+
+    /// <summary>Appends another writer's output verbatim (it should have been created at the current indent).</summary>
+    public void Append(CodeWriter other) => _builder.Append(other._builder);
 
     public override string ToString() => _builder.ToString();
 }
