@@ -9,7 +9,7 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor InvalidSignature = new(
         "PPM001",
         "Invalid mapping method signature",
-        "Mapping method '{0}' must have exactly one by-value parameter and a non-void return type",
+        "Mapping method '{0}' must have exactly one by-value parameter and a non-void return type, or update an existing object by taking a source and a target class and returning void or the target",
         Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor UnmappedTargetMember = new(
@@ -77,4 +77,10 @@ internal static class Diagnostics
         "MapTo method can't be used",
         "[MapTo(\"{0}\")] on '{1}' can't be used: {2}",
         Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InitOnlyMemberNotUpdated = new(
+        "PPM013",
+        "Init-only member can't be updated",
+        "'{0}.{1}' is init-only, so '{2}' can't update it; add [MapperIgnoreTarget] if that's intended",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }

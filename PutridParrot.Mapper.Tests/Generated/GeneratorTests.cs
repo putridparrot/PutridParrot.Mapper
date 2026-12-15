@@ -338,6 +338,63 @@ public class GeneratorTests
 
     #endregion
 
+    #region Update methods
+
+    [Test]
+    public void Update_InitOnlyMember_ReportsPPM013_UnlessIgnored()
+    {
+        const string types = """
+            public class S { public int A { get; set; } public int B { get; set; } }
+            public class D { public int A { get; init; } public int B { get; set; } }
+            """;
+
+        var reported = Run($$"""
+            using PutridParrot.Mapper;
+            {{types}}
+            [Mapper] public partial class M { public partial void Update(S source, D target); }
+            """);
+        var ignored = Run($$"""
+            using PutridParrot.Mapper;
+            {{types}}
+            [Mapper] public partial class M { [MapperIgnoreTarget("A")] public partial void Update(S source, D target); }
+            """);
+
+        Assert.That(Ids(reported), Is.EqualTo(new[] { "PPM013" }));
+        Assert.That(reported.CompilationErrors, Is.Empty);
+        Assert.That(reported.GeneratedSources.Single(), Does.Contain("target.B = source.B;").And.Not.Contain("target.A"));
+        Assert.That(ignored.GeneratorDiagnostics, Is.Empty);
+    }
+
+    [TestCase("public partial void Update(Source source, Value target);", TestName = "Update_StructTarget_ReportsPPM001")]
+    [TestCase("public partial Source Update(Source source, Target target);", TestName = "Update_ReturningAnotherType_ReportsPPM001")]
+    [TestCase("public partial void Update(Source source, ref Target target);", TestName = "Update_RefTarget_ReportsPPM001")]
+    public void InvalidUpdate_ReportsPPM001(string method)
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{Types}}
+            public struct Value { public int Age { get; set; } }
+            [Mapper] public partial class M { {{method}} }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM001" }));
+    }
+
+    [Test]
+    public void VoidPartialWithoutAccessibility_IsLeftAsAnOptionalHook()
+    {
+        var result = Run($$"""
+            using PutridParrot.Mapper;
+            {{Types}}
+            [Mapper] public partial class M { public partial Target Map(Source source); partial void OnMapped(Source source, Target target); }
+            """);
+
+        Assert.That(result.GeneratorDiagnostics, Is.Empty);
+        Assert.That(result.GeneratedSources.Single(), Does.Not.Contain("OnMapped"));
+    }
+
+    #endregion
+
     #region Profile API
 
     [Test]

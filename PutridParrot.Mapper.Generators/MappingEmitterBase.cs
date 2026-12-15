@@ -371,10 +371,10 @@ internal abstract class MappingEmitterBase
                 switch (member)
                 {
                     case IPropertySymbol { IsIndexer: false, SetMethod: { } setter } property when IsAccessible(setter) && seen.Add(property.Name):
-                        members.Add(new TargetMember(property.Name, property.Type, setter.IsInitOnly || property.IsRequired));
+                        members.Add(new TargetMember(property.Name, property.Type, setter.IsInitOnly || property.IsRequired, setter.IsInitOnly));
                         break;
                     case IFieldSymbol { IsImplicitlyDeclared: false, IsReadOnly: false, IsConst: false } field when IsAccessible(field) && seen.Add(field.Name):
-                        members.Add(new TargetMember(field.Name, field.Type, field.IsRequired));
+                        members.Add(new TargetMember(field.Name, field.Type, field.IsRequired, InitOnly: false));
                         break;
                 }
             }
@@ -525,5 +525,6 @@ internal abstract class MappingEmitterBase
     protected sealed record SourceMember(string Name, ITypeSymbol Type, ITypeSymbol Owner);
 
     /// <param name="InitializerOnly">init-only or required, so it can only be set in an object initializer.</param>
-    protected sealed record TargetMember(string Name, ITypeSymbol Type, bool InitializerOnly);
+    /// <param name="InitOnly">init-only, so it can't be set on an existing object either.</param>
+    protected sealed record TargetMember(string Name, ITypeSymbol Type, bool InitializerOnly, bool InitOnly);
 }

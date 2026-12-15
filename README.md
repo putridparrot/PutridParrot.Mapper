@@ -174,6 +174,39 @@ public partial class ContractMapper
 }
 ```
 
+### Updating an existing object
+
+A method that takes a source and a target assigns to the target's members instead of creating an object. It
+returns `void`, or the target:
+
+```csharp
+[Mapper]
+public static partial class OrderMaps
+{
+    [MapperIgnoreTarget(nameof(Order.Id))]
+    public static partial void ApplyTo(this OrderEdit edit, Order order);
+
+    // With this, order.Address is updated in place; without it, it's replaced with a new Address
+    [MapperIgnoreTarget(nameof(Address.Id))]
+    private static partial void Update(AddressEdit edit, Address address);
+
+    // Used when order.Address is null. Optional: only needed here to ignore Id
+    [MapperIgnoreTarget(nameof(Address.Id))]
+    private static partial Address Create(AddressEdit edit);
+}
+
+edit.ApplyTo(order);
+```
+
+- **Order of parameters:** the source is always first.
+- **Nested objects** are replaced, unless the class declares an update method for exactly those types. Declare one for nested Entity Framework entities, so that the same row is updated.
+- **Collections** are replaced, not merged.
+- **Null source values** are copied, so a null clears the target member.
+- **Init-only members** can't be updated (PPM013). Get-only members are left alone.
+- **Targets** must be classes. `void` methods need an accessibility modifier (`private` is fine): without one, C# treats them as optional hooks.
+
+### How it behaves
+
 Every mapping is a direct method call with no lookup. Nested objects use the mapper's method for that type
 pair, or a generated private one. `[Mapper(PreserveReferences = true)]` handles cyclic graphs. This style is
 stricter than the Profile API: enum members must match by name, a null collection maps to `null`, and there
@@ -199,7 +232,7 @@ Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Ben
 
 | ID | Severity | Meaning |
 | --- | --- | --- |
-| PPM001 | Error | Mapping method must have one by-value parameter and a non-void return type |
+| PPM001 | Error | Mapping method must have one by-value parameter and a non-void return type, or be a valid update method |
 | PPM002 | Warning | Target member has no matching source member |
 | PPM003 | Error | No conversion between a source and target member's types |
 | PPM004 | Error | Configuration names an unknown member or path |
@@ -211,5 +244,6 @@ Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Ben
 | PPM010 | Warning | Configuration the generator can't analyze (it won't be applied) |
 | PPM011 | Error | A type in `CreateMap` is private or protected, so generated code can't reach it |
 | PPM012 | Error | `[MapTo]` method has the wrong signature, matches no mapping, or duplicates another |
+| PPM013 | Warning | An update method can't set an init-only member |
 
 All of them can be suppressed with `#pragma warning disable` or configured in `.editorconfig`.

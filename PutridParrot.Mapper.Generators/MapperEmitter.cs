@@ -17,6 +17,7 @@ namespace PutridParrot.Mapper.Generators;
 /// that have no explicit mapping method get a private generated method of their own.
 /// With PreserveReferences, every mapping goes through a private "core" method taking a ReferenceTracker,
 /// which registers each target before mapping its members so cycles resolve to the same instance.
+/// Partial methods taking a source and a target (see <see cref="IsUpdateShape"/>) assign to the target's members instead.
 /// </remarks>
 internal sealed class MapperEmitter : MappingEmitterBase
 {
@@ -31,6 +32,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private readonly CodeWriter _writer = new();
     private readonly List<IMethodSymbol> _converters = new();
     private readonly List<MapToMethod> _mapTo = new();
+    private readonly List<IMethodSymbol> _updateMethods = new();
     private readonly Dictionary<IMethodSymbol, string> _coreMethods = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, MappingMethod> _autoMethods = new(StringComparer.Ordinal);
     private readonly Queue<MappingMethod> _pending = new();
@@ -80,7 +82,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
             .Any(a => a.Key == "PreserveReferences" && a.Value.Value is true);
 
         var toGenerate = CollectMethods();
-        if (toGenerate.Count == 0)
+        if (toGenerate.Count == 0 && _updateMethods.Count == 0)
             return Result(hintName, null);
 
         _allConvertersStatic = _converters.All(c => c.IsStatic) && _mapTo.All(m => m.Method.IsStatic);
@@ -90,7 +92,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
         if (_preserveReferences)
         {
             var userMemberNames = new HashSet<string>(_mapper.MemberNames, StringComparer.Ordinal);
-            foreach (var method in toGenerate.Where(m => IsMemberwise(m.ReturnType)))
+            foreach (var method in toGenerate.Where(m => IsMemberwise(m.ReturnType)).Concat(_updateMethods))
             {
                 var core = method.Name + "Core";
                 _coreMethods[method] = userMemberNames.Contains(core) ? UniqueName(core) : core;
@@ -123,6 +125,12 @@ internal sealed class MapperEmitter : MappingEmitterBase
         {
             CancellationToken.ThrowIfCancellationRequested();
             WriteDeclaredMethod(method);
+        }
+
+        foreach (var method in _updateMethods)
+        {
+            CancellationToken.ThrowIfCancellationRequested();
+            WriteDeclaredUpdateMethod(method);
         }
 
         while (_pending.Count > 0)
@@ -185,6 +193,10 @@ internal sealed class MapperEmitter : MappingEmitterBase
                 {
                     toGenerate.Add(method);
                 }
+                else if (IsUpdateShape(method))
+                {
+                    _updateMethods.Add(method);
+                }
                 else if (!(method.ReturnsVoid && method.DeclaredAccessibility == Accessibility.Private))
                 {
                     // An implicitly private void partial is an optional hook, not a mapping method
@@ -202,6 +214,162 @@ internal sealed class MapperEmitter : MappingEmitterBase
         return toGenerate;
     }
 
+    /// <summary>
+    /// A method that updates an existing object: (source, target), returning void or the target. The target must be
+    /// a class, as changes to a struct parameter would be lost.
+    /// </summary>
+    private bool IsUpdateShape(IMethodSymbol method) =>
+        method.Parameters.Length == 2
+        && method.Parameters.All(p => p.RefKind == RefKind.None)
+        && !method.IsGenericMethod
+        && method.RefKind == RefKind.None
+        && method.Parameters[1].Type.TypeKind == TypeKind.Class
+        && IsComplex(method.Parameters[0].Type)
+        && IsComplex(method.Parameters[1].Type)
+        && (method.ReturnsVoid ? HasAccessibilityModifier(method) : Same(method.ReturnType, method.Parameters[1].Type));
+
+    /// <summary>Without one, a void partial method is an optional hook that needn't be implemented.</summary>
+    private bool HasAccessibilityModifier(IMethodSymbol method) =>
+        method.DeclaringSyntaxReferences.Any(r =>
+            r.GetSyntax(CancellationToken) is MethodDeclarationSyntax declaration
+            && declaration.Modifiers.Any(m => m.Kind() is SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword
+                or SyntaxKind.ProtectedKeyword or SyntaxKind.PrivateKeyword));
+
+    private static string Modifiers(IMethodSymbol method) =>
+        AccessibilityKeyword(method.DeclaredAccessibility)
+        + (method.IsStatic ? "static " : "")
+        + (method.IsVirtual ? "virtual " : "")
+        + (method.IsOverride ? "override " : "")
+        + (method.IsSealed ? "sealed " : "");
+
+    private void WriteDeclaredUpdateMethod(IMethodSymbol method)
+    {
+        Origin = method.Locations.FirstOrDefault();
+
+        var source = method.Parameters[0];
+        var target = method.Parameters[1];
+        var sourceName = Identifier(source.Name);
+        var targetName = Identifier(target.Name);
+        var config = ReadConfig(method);
+        var returnTarget = method.ReturnsVoid ? "return;" : $"return {targetName};";
+
+        BeginMethod();
+        _writer.Line($"{Modifiers(method)}partial {(method.ReturnsVoid ? "void" : Code(method.ReturnType))} {Identifier(method.Name)}" +
+                     $"({(method.IsExtensionMethod ? "this " : "")}{Code(source.Type)} {sourceName}, {Code(target.Type)} {targetName})");
+        _writer.Open();
+
+        _writer.Line($"if ({targetName} is null) throw new global::System.ArgumentNullException(nameof({targetName}));");
+        if (source.Type.IsReferenceType)
+        {
+            _writer.Line(source.NullableAnnotation == NullableAnnotation.Annotated
+                ? $"if ({sourceName} is null) {returnTarget}"
+                : $"if ({sourceName} is null) throw new global::System.ArgumentNullException(nameof({sourceName}));");
+        }
+
+        if (_coreMethods.TryGetValue(method, out var core))
+        {
+            _writer.Line($"{core}({sourceName}, {targetName}, new {ReferenceTrackerType}());");
+            _pending.Enqueue(new MappingMethod(core, source.Type, target.Type, method.IsStatic, Origin, config, IsUpdate: true));
+        }
+        else
+        {
+            WriteUpdateBody(source.Type, target.Type, sourceName, targetName, config, method.IsStatic);
+        }
+
+        if (!method.ReturnsVoid)
+            _writer.Line(returnTarget);
+        _writer.Close();
+    }
+
+    private void WriteUpdateBody(ITypeSymbol source, ITypeSymbol target, string sourceName, string targetName, MappingConfig config, bool isStatic)
+    {
+        var sourceMembers = GetSourceMembers(source);
+        var targetMembers = GetTargetMembers(target);
+        var noConstructors = new List<IMethodSymbol>();
+
+        if (IsRecursive(source))
+            _writer.Line(RecursionCheck(source, target));
+        if (_preserveReferences && source.IsReferenceType)
+            _writer.Line($"refs.Add({sourceName}, {targetName});");
+
+        ValidateConfig(config, source, target, targetMembers, noConstructors);
+        ValidateMapTo(source, targetMembers, noConstructors, isStatic);
+
+        foreach (var member in targetMembers.Where(m => !config.IsIgnored(m.Name)))
+        {
+            var valueSource = ResolveValue(member.Name, source, sourceMembers, config, isStatic, ignoreCase: false);
+            if (valueSource is null)
+            {
+                if (!config.HasExplicitMapping(member.Name))
+                    Report(Diagnostics.UnmappedTargetMember, Origin, Display(target), member.Name, Display(source));
+                continue;
+            }
+
+            if (member.InitOnly)
+            {
+                Report(Diagnostics.InitOnlyMemberNotUpdated, Origin, Display(target), member.Name, UpdateName(source, target));
+                continue;
+            }
+
+            var targetMember = $"{targetName}.{Identifier(member.Name)}";
+            if (TryWriteNestedUpdate(sourceName, valueSource, targetMember, member, isStatic))
+                continue;
+
+            var value = BuildValue(sourceName, source, valueSource, member.Type, target, member.Name, isStatic);
+            if (value is not null)
+                _writer.Line($"{targetMember} = {value};");
+        }
+    }
+
+    /// <summary>
+    /// When the mapper declares an update method for a nested object's types, updates the existing nested object
+    /// in place rather than replacing it. Returns false when that doesn't apply.
+    /// </summary>
+    private bool TryWriteNestedUpdate(string sourceName, ValueSource valueSource, string targetMember, TargetMember member, bool isStatic)
+    {
+        if (valueSource.Use is not null || valueSource.Method is not null || valueSource.Path.Count == 0)
+            return false;
+
+        var type = valueSource.Path[valueSource.Path.Count - 1].Type;
+        var update = !type.IsReferenceType ? null : _updateMethods.FirstOrDefault(m =>
+            (!isStatic || m.IsStatic) && Same(m.Parameters[0].Type, type) && Same(m.Parameters[1].Type, member.Type));
+        if (update is null)
+            return false;
+
+        var index = _valueIndex++;
+        var value = $"__source{index}";
+        var created = Convert(value, type, member.Type, isStatic, depth: 0, notNull: true);
+        if (created is null)
+            return false;
+
+        var current = sourceName;
+        var expressions = valueSource.Path.Select(p => current = $"{current}.{Identifier(p.Name)}").ToArray();
+        var expression = expressions[expressions.Length - 1];
+        for (var i = expressions.Length - 2; i >= 0; i--)
+        {
+            if (valueSource.Path[i].Type.IsReferenceType)
+                expression = $"({expressions[i]} is null ? default : {expression})";
+        }
+
+        var call = _coreMethods.TryGetValue(update, out var core)
+            ? $"{core}({value}, __target{index}, refs)"
+            : $"{Identifier(update.Name)}({value}, __target{index})";
+
+        _writer.Line($"var {value} = {expression};");
+        _writer.Line($"if ({value} is null) {targetMember} = default;");
+        if (_preserveReferences)
+            _writer.Line($"else if (refs.TryGet<{Code(NotAnnotated(member.Type))}>({value}, out var __mapped{index})) {targetMember} = __mapped{index};");
+        _writer.Line($"else if ({targetMember} is {{ }} __target{index}) {call};");
+        _writer.Line($"else {targetMember} = {created};");
+        return true;
+    }
+
+    private string UpdateName(ITypeSymbol source, ITypeSymbol target) =>
+        _updateMethods.First(m => Same(m.Parameters[0].Type, source) && Same(m.Parameters[1].Type, target)).Name;
+
+    private static string RecursionCheck(ITypeSymbol source, ITypeSymbol target) =>
+        $"global::PutridParrot.Mapper.RecursionGuard.Check<{Code(NotAnnotated(source))}, {Code(NotAnnotated(target))}>();";
+
     private void WriteDeclaredMethod(IMethodSymbol method)
     {
         Origin = method.Locations.FirstOrDefault();
@@ -210,14 +378,9 @@ internal sealed class MapperEmitter : MappingEmitterBase
         var parameterName = Identifier(parameter.Name);
         var config = ReadConfig(method);
 
-        var modifiers = AccessibilityKeyword(method.DeclaredAccessibility)
-                        + (method.IsStatic ? "static " : "")
-                        + (method.IsVirtual ? "virtual " : "")
-                        + (method.IsOverride ? "override " : "")
-                        + (method.IsSealed ? "sealed " : "");
 
         BeginMethod();
-        _writer.Line($"{modifiers}partial {Code(method.ReturnType)} {Identifier(method.Name)}({(method.IsExtensionMethod ? "this " : "")}{Code(parameter.Type)} {parameterName})");
+        _writer.Line($"{Modifiers(method)}partial {Code(method.ReturnType)} {Identifier(method.Name)}({(method.IsExtensionMethod ? "this " : "")}{Code(parameter.Type)} {parameterName})");
         _writer.Open();
 
         if (parameter.Type.IsReferenceType)
@@ -262,6 +425,16 @@ internal sealed class MapperEmitter : MappingEmitterBase
         Origin = method.Origin;
 
         BeginMethod();
+        if (method.IsUpdate)
+        {
+            _writer.Line($"private {(method.IsStatic ? "static " : "")}void {method.Name}" +
+                         $"({Code(NotAnnotated(method.Source))} source, {Code(NotAnnotated(method.Target))} target{RefsParameter})");
+            _writer.Open();
+            WriteUpdateBody(method.Source, method.Target, "source", "target", method.Config, method.IsStatic);
+            _writer.Close();
+            return;
+        }
+
         _writer.Line($"private {(method.IsStatic ? "static " : "")}{Code(NotAnnotated(method.Target))} {method.Name}({Code(NotAnnotated(method.Source))} source{RefsParameter})");
         _writer.Open();
         WriteMappingBody(method.Source, method.Target, "source", method.Config, method.IsStatic);
@@ -289,7 +462,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
         }
 
         if (IsRecursive(source))
-            _writer.Line($"global::PutridParrot.Mapper.RecursionGuard.Check<{Code(NotAnnotated(source))}, {Code(NotAnnotated(target))}>();");
+            _writer.Line(RecursionCheck(source, target));
 
         var constructors = GetConstructors(targetType);
 
@@ -718,7 +891,9 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private MapperResult Result(string hintName, string? source) => new(hintName, source, ReportedDiagnostics);
 
     /// <summary>A private generated method: an auto-mapped nested pair, or a declared method's reference-tracking core.</summary>
-    private sealed record MappingMethod(string Name, ITypeSymbol Source, ITypeSymbol Target, bool IsStatic, Location? Origin, MappingConfig Config);
+    /// <param name="IsUpdate">Assigns to an existing target passed in, rather than creating one.</param>
+    private sealed record MappingMethod(string Name, ITypeSymbol Source, ITypeSymbol Target, bool IsStatic, Location? Origin, MappingConfig Config,
+        bool IsUpdate = false);
 
     /// <summary>
     /// Where a target value comes from: a member path (empty = the whole source), optionally through a Use method
