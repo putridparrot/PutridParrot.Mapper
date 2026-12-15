@@ -67,6 +67,8 @@ namespace PutridParrot.Mapper.Generated
             }
         }
 
+        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, typeof(global::Sample.CustomerDto))]
+        [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the bound properties")]
         private static global::System.Linq.Expressions.Expression<global::System.Func<global::Sample.Customer, global::Sample.CustomerDto>> Projection_0() =>
             __source => new global::Sample.CustomerDto(__source.Id.ToString())
             {
@@ -101,6 +103,8 @@ namespace PutridParrot.Mapper.Generated
             }
         }
 
+        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, typeof(global::Sample.Customer))]
+        [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the bound properties")]
         private static global::System.Linq.Expressions.Expression<global::System.Func<global::Sample.CustomerDto, global::Sample.Customer>> Projection_0_Reverse() =>
             __source => new global::Sample.Customer()
             {
@@ -129,6 +133,8 @@ namespace PutridParrot.Mapper.Generated
             return target;
         }
 
+        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, typeof(global::Sample.OrderDto))]
+        [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the bound properties")]
         private static global::System.Linq.Expressions.Expression<global::System.Func<global::Sample.Order, global::Sample.OrderDto>> Projection_1() =>
             __source => new global::Sample.OrderDto()
             {

@@ -137,8 +137,12 @@ public sealed class TypeMap<TSource, TDestination> : TypeMap, IMappingExpression
             action(source, destination, context);
     }
 
-    internal TDestination Map(TSource source, TDestination? destination, ResolutionContext context) =>
-        _generated.Function(source, destination, context, this);
+    internal TDestination Map(TSource source, TDestination? destination, ResolutionContext context)
+    {
+        // Every nested map comes through here, so this bounds any recursion
+        RecursionGuard.Check<TSource, TDestination>();
+        return _generated.Function(source, destination, context, this);
+    }
 
     internal override object? MapObject(object source, object? destination, ResolutionContext context) =>
         Map((TSource)source, (TDestination?)destination, context);

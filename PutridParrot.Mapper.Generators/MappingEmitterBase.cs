@@ -84,6 +84,9 @@ internal abstract class MappingEmitterBase
     /// <summary>When true an enum value without a same-named target member is cast by value instead of throwing.</summary>
     protected virtual bool EnumFallbackByValue => false;
 
+    /// <summary>When true strings convert to enum members whatever their case.</summary>
+    protected virtual bool EnumParseIgnoresCase => false;
+
     // ---- Conversion -------------------------------------------------------------------------------
 
     /// <summary>
@@ -141,7 +144,7 @@ internal abstract class MappingEmitterBase
             return $"{expression}.ToString()";
 
         if (source.SpecialType == SpecialType.System_String && target.TypeKind == TypeKind.Enum)
-            return GuardNull(expression, source, $"({Code(target)})global::System.Enum.Parse(typeof({Code(target)}), {expression})", notNull);
+            return GuardNull(expression, source, ParseEnum(expression, target), notNull);
 
         // 5. Anything the language converts implicitly (numeric widening, derived -> base, implicit operators)
         if (Compilation.ClassifyConversion(source, target).IsImplicit)
@@ -205,6 +208,15 @@ internal abstract class MappingEmitterBase
 
         result = GuardNullCollection(expression, source, created, empty, notNull);
         return true;
+    }
+
+    protected string ParseEnum(string expression, ITypeSymbol target)
+    {
+        // Members that differ only by case need an exact match to tell them apart
+        var names = target.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).Select(f => f.Name).ToList();
+        var ignoreCase = EnumParseIgnoresCase && names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Count;
+
+        return $"({Code(target)})global::System.Enum.Parse(typeof({Code(target)}), {expression}{(ignoreCase ? ", true" : "")})";
     }
 
     private string ConvertEnum(string expression, INamedTypeSymbol source, INamedTypeSymbol target)

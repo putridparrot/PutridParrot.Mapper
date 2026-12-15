@@ -265,6 +265,9 @@ internal sealed class MapperEmitter : MappingEmitterBase
             return;
         }
 
+        if (IsRecursive(source))
+            _writer.Line($"global::PutridParrot.Mapper.RecursionGuard.Check<{Code(NotAnnotated(source))}, {Code(NotAnnotated(target))}>();");
+
         var constructors = GetConstructors(targetType);
 
         ValidateConfig(config, source, target, targetMembers, constructors);
@@ -340,6 +343,46 @@ internal sealed class MapperEmitter : MappingEmitterBase
         foreach (var statement in statements)
             _writer.Line(statement);
         _writer.Line("return target;");
+    }
+
+    /// <summary>Whether an object graph starting at the type can lead back to the same type.</summary>
+    private bool IsRecursive(ITypeSymbol type)
+    {
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<ITypeSymbol>();
+        pending.Push(type);
+
+        while (pending.Count > 0)
+        {
+            foreach (var member in GetSourceMembers(pending.Pop()).Values)
+            {
+                foreach (var reached in ReachableObjects(member.Type))
+                {
+                    // A base-typed member can hold the type itself
+                    if (TypeAndBaseTypes(type).Any(t => Same(t, reached)))
+                        return true;
+                    if (seen.Add(reached))
+                        pending.Push(reached);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The mappable object types a member holds, directly or as collection elements or dictionary entries.</summary>
+    private static IEnumerable<ITypeSymbol> ReachableObjects(ITypeSymbol type)
+    {
+        type = NullableUnderlying(type) ?? type;
+        if (IsComplex(type))
+            return new[] { type };
+
+        if (type.SpecialType == SpecialType.System_String || GetEnumerableElementType(type) is not { } element || Same(element, type))
+            return Enumerable.Empty<ITypeSymbol>();
+
+        return element is INamedTypeSymbol { Name: "KeyValuePair", TypeArguments.Length: 2 } pair
+            ? pair.TypeArguments.SelectMany(ReachableObjects)
+            : ReachableObjects(element);
     }
 
     private void WriteCreation(string prefix, List<string> initializers)

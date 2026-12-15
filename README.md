@@ -41,6 +41,9 @@ var dtos = mapper.Map<List<OrderDto>>(orders);
 mapper.Map(order, existingDto);
 ```
 
+`AddMapper` can be called several times, for example once per module: the maps are combined, and a profile
+added by several calls is used once. Two different maps for the same pair of types still throw.
+
 Without DI: `var mapper = new MapperConfiguration(cfg => cfg.AddProfile<OrderProfile>()).CreateMapper();`.
 Maps can also be declared inline: `new MapperConfiguration(cfg => cfg.CreateMap<A, B>())`.
 
@@ -91,10 +94,14 @@ These behave as they do in AutoMapper:
 - **Nested objects and collection elements:** mapped through the map configured for their types, looked up at runtime, so the map can live in another profile or another assembly.
 - **Null values:** a `null` collection maps to an empty one, and a `null` source object maps to `null`.
 - **Conversions:**
-  - Enums are matched by name, falling back to the value.
+  - Enums are matched by name, falling back to the value. Strings convert to enum members ignoring case.
   - Anything converts to `string`, and `IConvertible` types convert with `System.Convert` (for example `"42"` becomes `42`).
   - Any implicit conversion the language allows is used.
+- **Derived types and interfaces:** a source without its own map uses the map for its nearest base class, then for the most specific interface it implements. If several unrelated interfaces match, `Map` throws.
 - **Records and immutable types:** constructors (including positional records) and `init`/`required` members are supported.
+
+**Cyclic graphs** need `PreserveReferences()`. Without it, mapping one throws a `MappingException` before the stack
+overflows (as does a graph nested too deeply for the stack).
 
 ### Query projection (`ProjectTo`)
 

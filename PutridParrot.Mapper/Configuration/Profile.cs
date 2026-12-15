@@ -73,13 +73,30 @@ public abstract class Profile : IProfileExpression
 internal sealed class MapperConfigurationExpression : Profile, IMapperConfigurationExpression
 {
     private readonly List<Profile> _profiles = new();
+    private readonly HashSet<Profile> _addedByType = new();
+    private readonly Dictionary<Type, Profile> _scanned = new();
 
-    public IReadOnlyList<Profile> Profiles => _profiles;
+    /// <summary>
+    /// The profiles added explicitly, then those found by scanning that weren't also added explicitly.
+    /// Profiles added by type (not as an instance, which may carry its own state) are interchangeable with
+    /// another of the same type, so they can be skipped when an earlier AddMapper call already added one.
+    /// </summary>
+    public IEnumerable<(Profile Profile, bool Interchangeable)> GetProfiles()
+    {
+        var explicitTypes = new HashSet<Type>(_profiles.Select(p => p.GetType()));
+        return _profiles.Select(p => (p, _addedByType.Contains(p)))
+            .Concat(_scanned.Where(s => !explicitTypes.Contains(s.Key)).Select(s => (s.Value, true)));
+    }
 
     public void AddProfile(Profile profile) =>
         _profiles.Add(profile ?? throw new ArgumentNullException(nameof(profile)));
 
-    public void AddProfile<TProfile>() where TProfile : Profile, new() => AddProfile(new TProfile());
+    public void AddProfile<TProfile>() where TProfile : Profile, new()
+    {
+        var profile = new TProfile();
+        _addedByType.Add(profile);
+        AddProfile(profile);
+    }
 
     public void AddProfiles(IEnumerable<Profile> profiles)
     {
@@ -99,7 +116,10 @@ internal sealed class MapperConfigurationExpression : Profile, IMapperConfigurat
                         && t.GetConstructor(Type.EmptyTypes) is not null);
 
         foreach (var type in profileTypes)
-            AddProfile((Profile)Activator.CreateInstance(type)!);
+        {
+            if (!_scanned.ContainsKey(type))
+                _scanned.Add(type, (Profile)Activator.CreateInstance(type)!);
+        }
     }
 
     [RequiresUnreferencedCode("Scans assemblies for Profile types. Use AddProfile<T>() in trimmed or Native AOT applications.")]

@@ -845,10 +845,31 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
 
         // Named arguments aren't allowed in expression trees, so constructor arguments are positional
         writer.Line();
+        if (initializers.Count > 0)
+            WriteTrimmingAttributes(writer, spec.Target);
         writer.Line($"private static global::System.Linq.Expressions.Expression<global::System.Func<{Code(NotAnnotated(spec.Source))}, {Code(NotAnnotated(spec.Target))}>> Projection_{name}() =>");
         writer.Indent();
         WriteNew(writer, $"{ProjectionParameter} => ", $"new {Code(NotAnnotated(spec.Target))}({string.Join(", ", arguments)})", initializers);
         writer.Outdent();
+    }
+
+    /// <summary>
+    /// The compiler builds object initializers in expression trees with Expression.Bind(MethodInfo), which the
+    /// trimmer warns about because it needs the property's metadata. Keep that metadata, then suppress the warning.
+    /// The attributes don't exist before .NET 5, where there's no trimming either.
+    /// </summary>
+    private void WriteTrimmingAttributes(CodeWriter writer, ITypeSymbol target)
+    {
+        const string ns = "System.Diagnostics.CodeAnalysis";
+        foreach (var name in new[] { "DynamicDependencyAttribute", "DynamicallyAccessedMemberTypes", "UnconditionalSuppressMessageAttribute" })
+        {
+            if (Compilation.GetTypeByMetadataName($"{ns}.{name}") is not { } type || !IsAccessible(type))
+                return;
+        }
+
+        var members = $"global::{ns}.DynamicallyAccessedMemberTypes";
+        writer.Line($"[global::{ns}.DynamicDependency({members}.PublicProperties | {members}.NonPublicProperties, typeof({Code(NotAnnotated(target))}))]");
+        writer.Line($"[global::{ns}.UnconditionalSuppressMessage(\"Trimming\", \"IL2026\", Justification = \"DynamicDependency keeps the bound properties\")]");
     }
 
     private string? ProjectMember(MapSpec spec, string name, ITypeSymbol type, Dictionary<string, SourceMember> sourceMembers, bool ignoreCase)
@@ -957,7 +978,7 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
             return $"{expression}.ToString()";
 
         if (source.SpecialType == SpecialType.System_String && target.TypeKind == TypeKind.Enum)
-            return $"({Code(target)})global::System.Enum.Parse(typeof({Code(target)}), {expression})";
+            return ParseEnum(expression, target);
 
         if (Compilation.ClassifyConversion(source, target).IsImplicit)
             return expression;
@@ -1068,6 +1089,8 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
     protected override bool NullCollectionsAsEmpty => true;
 
     protected override bool EnumFallbackByValue => true;
+
+    protected override bool EnumParseIgnoresCase => true;
 
     /// <summary>
     /// Nested maps are looked up at runtime (they may be configured in any profile) but the lookup is cached:

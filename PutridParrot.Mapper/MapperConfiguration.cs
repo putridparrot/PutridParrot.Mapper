@@ -20,17 +20,35 @@ public sealed class MapperConfiguration : IConfigurationProvider
 {
     private readonly Dictionary<(Type Source, Type Destination), TypeMap> _typeMaps = new();
 
+    /// <summary>Maps whose source is an interface, by destination type.</summary>
+    private readonly Dictionary<Type, List<TypeMap>> _interfaceMaps = new();
+
     public MapperConfiguration(Action<IMapperConfigurationExpression> configure)
+        : this(new[] { configure ?? throw new ArgumentNullException(nameof(configure)) })
     {
-        if (configure is null)
-            throw new ArgumentNullException(nameof(configure));
+    }
 
-        var expression = new MapperConfigurationExpression();
-        configure(expression);
+    /// <summary>Combines several configurations, as made by separate AddMapper calls.</summary>
+    internal MapperConfiguration(IEnumerable<Action<IMapperConfigurationExpression>> configurations)
+    {
+        var profileTypes = new HashSet<Type>();
 
-        AddTypeMaps(expression);
-        foreach (var profile in expression.Profiles)
-            AddTypeMaps(profile);
+        foreach (var configure in configurations)
+        {
+            var expression = new MapperConfigurationExpression();
+            configure(expression);
+            AddTypeMaps(expression);
+
+            var profiles = expression.GetProfiles().ToList();
+            foreach (var (profile, interchangeable) in profiles)
+            {
+                if (!interchangeable || !profileTypes.Contains(profile.GetType()))
+                    AddTypeMaps(profile);
+            }
+
+            // Only after the loop: adding a profile twice in one configuration is still a mistake
+            profileTypes.UnionWith(profiles.Select(p => p.Profile.GetType()));
+        }
     }
 
     public IMapper CreateMapper() => new Mapper(this);
@@ -50,6 +68,13 @@ public sealed class MapperConfiguration : IConfigurationProvider
                 throw new InvalidOperationException($"Duplicate map from {key.SourceType} to {key.DestinationType}; each pair may only be configured once.");
 
             _typeMaps.Add(key, typeMap);
+
+            if (key.SourceType.IsInterface)
+            {
+                if (!_interfaceMaps.TryGetValue(key.DestinationType, out var maps))
+                    _interfaceMaps.Add(key.DestinationType, maps = new List<TypeMap>());
+                maps.Add(typeMap);
+            }
         }
     }
 
@@ -128,14 +153,38 @@ public sealed class MapperConfiguration : IConfigurationProvider
                 return true;
         }
 
-        typeMap = null!;
-        return false;
+        // Then a map from an interface the source implements, when one is the most specific
+        var interfaceMaps = FindInterfaceMaps(sourceType, destinationType);
+        typeMap = interfaceMaps.Count == 1 ? interfaceMaps[0] : null!;
+        return interfaceMaps.Count == 1;
     }
 
-    private static MappingException MissingMap(Type sourceType, Type destinationType)
+    /// <summary>
+    /// The maps from interfaces that <paramref name="sourceType"/> implements, without those from interfaces
+    /// that another match extends. More than one result means the choice is ambiguous.
+    /// </summary>
+    private IReadOnlyList<TypeMap> FindInterfaceMaps(Type sourceType, Type destinationType)
+    {
+        if (!_interfaceMaps.TryGetValue(destinationType, out var candidates))
+            return Array.Empty<TypeMap>();
+
+        var matches = candidates.FindAll(m => m.SourceType.IsAssignableFrom(sourceType));
+        return matches.Count <= 1
+            ? matches
+            : matches.FindAll(m => !matches.Exists(other => other != m && m.SourceType.IsAssignableFrom(other.SourceType)));
+    }
+
+    private MappingException MissingMap(Type sourceType, Type destinationType)
     {
         var message = $"Missing map from {sourceType} to {destinationType}. " +
                       $"Create it with CreateMap<{sourceType.Name}, {destinationType.Name}>() in a Profile or the MapperConfiguration.";
+
+        var ambiguous = FindInterfaceMaps(sourceType, destinationType);
+        if (ambiguous.Count > 1)
+        {
+            message += $" The maps from {string.Join(" and ", ambiguous.Select(m => m.SourceType))} both apply, " +
+                       "and neither interface is more specific.";
+        }
 
         if (destinationType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(destinationType))
         {

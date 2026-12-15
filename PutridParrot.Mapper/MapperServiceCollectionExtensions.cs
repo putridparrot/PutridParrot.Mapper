@@ -8,13 +8,16 @@ public static class MapperServiceCollectionExtensions
 {
     /// <summary>
     /// Registers a singleton <see cref="MapperConfiguration"/>, <see cref="IConfigurationProvider"/> and <see cref="IMapper"/>.
+    /// Can be called more than once (for example by each module of an application): the maps are combined into one
+    /// configuration, and a profile that several calls add by type or by scanning is only used once.
     /// </summary>
     public static IServiceCollection AddMapper(this IServiceCollection services, Action<IMapperConfigurationExpression> configure)
     {
         if (configure is null)
             throw new ArgumentNullException(nameof(configure));
 
-        services.TryAddSingleton(_ => new MapperConfiguration(configure));
+        services.AddSingleton(new MapperRegistration(configure));
+        services.TryAddSingleton(sp => new MapperConfiguration(sp.GetServices<MapperRegistration>().Select(r => r.Configure)));
         services.TryAddSingleton<IConfigurationProvider>(sp => sp.GetRequiredService<MapperConfiguration>());
         services.TryAddSingleton<IMapper>(sp => new PutridParrot.Mapper.Mapper(sp.GetRequiredService<MapperConfiguration>()));
         return services;
@@ -35,4 +38,12 @@ public static class MapperServiceCollectionExtensions
             configure(cfg);
             cfg.AddMaps(profileAssemblyMarkerTypes);
         });
+
+    /// <summary>The configuration from one AddMapper call.</summary>
+    private sealed class MapperRegistration
+    {
+        public MapperRegistration(Action<IMapperConfigurationExpression> configure) => Configure = configure;
+
+        public Action<IMapperConfigurationExpression> Configure { get; }
+    }
 }
