@@ -83,4 +83,16 @@ internal static class Diagnostics
         "Init-only member can't be updated",
         "'{0}.{1}' is init-only, so '{2}' can't update it; add [MapperIgnoreTarget] if that's intended",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor CannotProject = new(
+        "PPM014",
+        "Mapping can't be translated to a query",
+        "'{0}' can't project '{1}': {2}",
+        Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor RecursiveProjection = new(
+        "PPM015",
+        "Projection leaves out a recursive member",
+        "'{0}' projects '{1}' as null, because a query can't recurse; add [MapperIgnoreTarget] to the mapping from '{2}' to '{3}' if that's intended",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }

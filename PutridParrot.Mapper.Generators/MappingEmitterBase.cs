@@ -259,6 +259,148 @@ internal abstract class MappingEmitterBase
             ? conversion
             : $"({expression} is null ? {(NullCollectionsAsEmpty ? empty : "default")} : {conversion})";
 
+    // ---- Projection (expression trees for queries) --------------------------------------------------
+
+    /// <summary>Why the last <see cref="Project"/> call returned null, when there's something more specific to say.</summary>
+    protected string? ProjectionFailure { get; set; }
+
+    /// <summary>A user-supplied conversion for exactly these types. Returns true with a null result when it can't be translated.</summary>
+    protected virtual bool TryProjectWithMethod(string expression, ITypeSymbol source, ITypeSymbol target, int depth, out string? result)
+    {
+        result = null;
+        return false;
+    }
+
+    /// <summary>Nested objects.</summary>
+    protected abstract string? ProjectComplex(string expression, ITypeSymbol source, ITypeSymbol target, int depth);
+
+    /// <summary>Last resort when no other conversion applies.</summary>
+    protected virtual string? ProjectFallback(string expression, ITypeSymbol source, ITypeSymbol target) => null;
+
+    /// <summary>The query-friendly counterpart of <see cref="Convert"/>.</summary>
+    protected string? Project(string expression, ITypeSymbol source, ITypeSymbol target, int depth)
+    {
+        CancellationToken.ThrowIfCancellationRequested();
+
+        if (TryProjectWithMethod(expression, source, target, depth, out var custom))
+            return custom;
+
+        if (Same(source, target))
+            return expression;
+
+        var sourceUnderlying = NullableUnderlying(source);
+        var targetUnderlying = NullableUnderlying(target);
+        if (sourceUnderlying is not null || targetUnderlying is not null)
+        {
+            if (sourceUnderlying is not null && targetUnderlying is not null)
+            {
+                var inner = Project($"{expression}.Value", sourceUnderlying, targetUnderlying, depth);
+                return inner is null ? null : $"({expression} == null ? ({Code(target)})null : ({Code(target)})({inner}))";
+            }
+
+            if (sourceUnderlying is not null)
+                return Project($"({expression} ?? default({Code(sourceUnderlying)}))", sourceUnderlying, target, depth);
+
+            var converted = Project(expression, source, targetUnderlying!, depth);
+            return converted is null ? null : $"({Code(target)})({converted})";
+        }
+
+        if (source.SpecialType != SpecialType.System_String && target.SpecialType != SpecialType.System_String)
+        {
+            if (target is INamedTypeSymbol named && IsDictionary(named))
+                return null;
+
+            var targetElement = GetCollectionElementType(target, out var kind);
+            var sourceElement = targetElement is null ? null : GetEnumerableElementType(source);
+            if (targetElement is not null && sourceElement is not null)
+            {
+                var item = $"item{depth}";
+                var element = Project(item, sourceElement, targetElement, depth + 1);
+                if (element is null)
+                    return null;
+
+                var sequence = element == item && Same(sourceElement, targetElement)
+                    ? expression
+                    : $"{Linq}.Select<{Code(sourceElement)}, {Code(targetElement)}>({expression}, {item} => {element})";
+
+                return kind switch
+                {
+                    CollectionKind.Array => $"{Linq}.ToArray({sequence})",
+                    CollectionKind.Set => $"new global::System.Collections.Generic.HashSet<{Code(targetElement)}>({sequence})",
+                    _ => $"{Linq}.ToList({sequence})",
+                };
+            }
+        }
+
+        if (source.TypeKind == TypeKind.Enum && target.TypeKind == TypeKind.Enum)
+            return ProjectEnum(expression, (INamedTypeSymbol)source, (INamedTypeSymbol)target);
+
+        if (source.TypeKind == TypeKind.Enum && target.SpecialType == SpecialType.System_String)
+            return $"{expression}.ToString()";
+
+        if (source.SpecialType == SpecialType.System_String && target.TypeKind == TypeKind.Enum)
+            return ParseEnum(expression, target);
+
+        if (Compilation.ClassifyConversion(source, target).IsImplicit)
+            return expression;
+
+        return IsComplex(source)
+            ? ProjectComplex(expression, source, target, depth)
+            : ProjectFallback(expression, source, target);
+    }
+
+    /// <summary>Enum to enum by name, falling back to the value, as nested conditionals (no switch in expression trees).</summary>
+    private string? ProjectEnum(string expression, INamedTypeSymbol source, INamedTypeSymbol target)
+    {
+        var fallback = $"({Code(target)})({expression})";
+        if (source.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
+            return fallback;
+
+        var targetNames = new HashSet<string>(target.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).Select(f => f.Name));
+
+        // An expression tree can't throw for a value without a counterpart
+        if (!EnumFallbackByValue && source.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(f => f.HasConstantValue && !targetNames.Contains(f.Name)) is { } unmatched)
+        {
+            ProjectionFailure = $"'{Display(source)}.{unmatched.Name}' has no member with the same name in '{Display(target)}'";
+            return null;
+        }
+
+        var arms = source.GetMembers().OfType<IFieldSymbol>()
+            .Where(f => f.HasConstantValue && targetNames.Contains(f.Name))
+            .Select(f => $"{expression} == {Code(source)}.{Identifier(f.Name)} ? {Code(target)}.{Identifier(f.Name)} : ");
+
+        return $"({string.Concat(arms)}{fallback})";
+    }
+
+    protected static string DefaultValue(IParameterSymbol parameter)
+    {
+        var type = Code(parameter.Type);
+        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is null)
+            return $"default({type})";
+
+        return $"({type})({SymbolDisplay.FormatPrimitive(parameter.ExplicitDefaultValue, quoteStrings: true, useHexadecimalNumbers: false)})";
+    }
+
+    /// <summary>
+    /// The compiler builds object initializers in expression trees with Expression.Bind(MethodInfo), which the
+    /// trimmer warns about because it needs the property's metadata. Keep that metadata, then suppress the warning.
+    /// The attributes don't exist before .NET 5, where there's no trimming either.
+    /// </summary>
+    protected void WriteTrimmingAttributes(CodeWriter writer, params ITypeSymbol[] targets)
+    {
+        const string ns = "System.Diagnostics.CodeAnalysis";
+        foreach (var name in new[] { "DynamicDependencyAttribute", "DynamicallyAccessedMemberTypes", "UnconditionalSuppressMessageAttribute" })
+        {
+            if (Compilation.GetTypeByMetadataName($"{ns}.{name}") is not { } type || !IsAccessible(type))
+                return;
+        }
+
+        var members = $"global::{ns}.DynamicallyAccessedMemberTypes";
+        foreach (var target in targets)
+            writer.Line($"[global::{ns}.DynamicDependency({members}.PublicProperties | {members}.NonPublicProperties, typeof({Code(NotAnnotated(target))}))]");
+        writer.Line($"[global::{ns}.UnconditionalSuppressMessage(\"Trimming\", \"IL2026\", Justification = \"DynamicDependency keeps the bound properties\")]");
+    }
+
     // ---- Members ----------------------------------------------------------------------------------
 
     protected List<SourceMember>? ResolvePath(ITypeSymbol type, string path) =>

@@ -395,6 +395,105 @@ public class GeneratorTests
 
     #endregion
 
+    #region Mapper projections
+
+    [TestCase("[MapTo(\"Name\")] static string? A(S s) { var x = s.Name; return x; }", "isn't a single expression", TestName = "Projection_MethodWithStatements_ReportsPPM014")]
+    [TestCase("[MapTo(\"Name\")] string? A(S s) => s.Name + _suffix; private string _suffix = \"\";", "refers to '_suffix'", TestName = "Projection_MethodUsingInstanceState_ReportsPPM014")]
+    [TestCase("[MapTo(\"Name\")] static string A(S s) => s.Name switch { null => \"\", var n => n };", "expression tree can't contain", TestName = "Projection_MethodWithSwitch_ReportsPPM014")]
+    public void UntranslatableProjection_ReportsPPM014(string method, string reason)
+    {
+        var result = Run($$"""
+            using System.Linq;
+            using PutridParrot.Mapper;
+            public class S { public string? Name { get; set; } }
+            public class D { public string? Name { get; set; } }
+            [Mapper] public partial class M { public partial IQueryable<D> Project(IQueryable<S> source); {{method}} }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM014" }));
+        Assert.That(result.GeneratorDiagnostics[0].GetMessage(), Does.Contain("'D.Name'").And.Contain(reason));
+        Assert.That(result.CompilationErrors, Is.Empty);
+    }
+
+    [Test]
+    public void Projection_EnumMemberWithoutCounterpart_ReportsPPM014()
+    {
+        var result = Run("""
+            using System.Linq;
+            using PutridParrot.Mapper;
+            public enum A { One, Two }
+            public enum B { One }
+            public class S { public A Value { get; set; } }
+            public class D { public B Value { get; set; } }
+            [Mapper] public partial class M { public partial IQueryable<D> Project(IQueryable<S> source); }
+            """);
+
+        Assert.That(Ids(result), Is.EqualTo(new[] { "PPM014" }));
+        Assert.That(result.GeneratorDiagnostics[0].GetMessage(), Does.Contain("A.Two"));
+    }
+
+    [Test]
+    public void Projection_Recursion_ReportsPPM015ForOneObject_AndPPM014ForACollection()
+    {
+        const string types = """
+            public class S { public int Id { get; set; } public S? Parent { get; set; } public List<S> Children { get; set; } = new(); }
+            public class D { public int Id { get; set; } public D? Parent { get; set; } public List<D> Children { get; set; } = new(); }
+            """;
+
+        var reported = Run($$"""
+            using System.Collections.Generic;
+            using System.Linq;
+            using PutridParrot.Mapper;
+            {{types}}
+            [Mapper] public partial class M { public partial IQueryable<D> Project(IQueryable<S> source); }
+            """);
+        var ignored = Run($$"""
+            using System.Collections.Generic;
+            using System.Linq;
+            using PutridParrot.Mapper;
+            {{types}}
+            [Mapper] public partial class M
+            {
+                [MapperIgnoreTarget("Parent")] [MapperIgnoreTarget("Children")] public partial D Map(S source);
+                public partial IQueryable<D> Project(IQueryable<S> source);
+            }
+            """);
+
+        Assert.That(Ids(reported), Is.EquivalentTo(new[] { "PPM015", "PPM014" }));
+        Assert.That(reported.CompilationErrors, Is.Empty);
+        Assert.That(ignored.GeneratorDiagnostics, Is.Empty);
+        Assert.That(ignored.CompilationErrors, Is.Empty);
+    }
+
+    [Test]
+    public void Projection_ConditionalAccessAndNestedCollections_Compile()
+    {
+        var result = Run("""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using PutridParrot.Mapper;
+            public class Leaf { public string Name { get; set; } = ""; public DateTime? When { get; set; } }
+            public class Branch { public List<Leaf> Leaves { get; set; } = new(); public Leaf? Top { get; set; } }
+            public class Tree { public List<Branch> Branches { get; set; } = new(); public Branch? Main { get; set; } }
+            public class LeafDto { public required string Name { get; set; } public int? Year { get; set; } }
+            public class BranchDto { public LeafDto[] Leaves { get; set; } = []; public string? TopName { get; set; } }
+            public class TreeDto { public List<BranchDto> Branches { get; set; } = new(); public string? First { get; set; } public int? Length { get; set; } }
+            [Mapper] public static partial class M
+            {
+                public static partial IQueryable<TreeDto> Project(this IQueryable<Tree> trees);
+                [MapTo("Year")] static int? Year(Leaf leaf) => leaf.When?.Year;
+                [MapTo("First")] static string? First(Tree tree) => tree.Main?.Leaves?.First().Name.Trim();
+                [MapTo("Length")] static int? Length(Tree tree) => tree.Main?.Top?.Name.Length;
+            }
+            """);
+
+        Assert.That(result.GeneratorDiagnostics, Is.Empty);
+        Assert.That(result.CompilationErrors, Is.Empty);
+    }
+
+    #endregion
+
     #region Profile API
 
     [Test]

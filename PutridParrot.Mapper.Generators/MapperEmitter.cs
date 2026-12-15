@@ -17,7 +17,8 @@ namespace PutridParrot.Mapper.Generators;
 /// that have no explicit mapping method get a private generated method of their own.
 /// With PreserveReferences, every mapping goes through a private "core" method taking a ReferenceTracker,
 /// which registers each target before mapping its members so cycles resolve to the same instance.
-/// Partial methods taking a source and a target (see <see cref="IsUpdateShape"/>) assign to the target's members instead.
+/// Partial methods taking a source and a target (see <see cref="IsUpdateShape"/>) assign to the target's members instead, and partial methods from
+/// IQueryable to IQueryable become a Select with everything inlined.
 /// </remarks>
 internal sealed class MapperEmitter : MappingEmitterBase
 {
@@ -33,6 +34,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private readonly List<IMethodSymbol> _converters = new();
     private readonly List<MapToMethod> _mapTo = new();
     private readonly List<IMethodSymbol> _updateMethods = new();
+    private readonly List<IMethodSymbol> _projections = new();
     private readonly Dictionary<IMethodSymbol, string> _coreMethods = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, MappingMethod> _autoMethods = new(StringComparer.Ordinal);
     private readonly Queue<MappingMethod> _pending = new();
@@ -42,6 +44,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
     private bool _allConvertersStatic;
     private bool _firstMethod = true;
     private int _valueIndex;
+    private ProjectionScope? _projection;
 
     private MapperEmitter(INamedTypeSymbol mapper, CSharpCompilation compilation, CancellationToken cancellationToken)
         : base(compilation, mapper, cancellationToken)
@@ -82,7 +85,7 @@ internal sealed class MapperEmitter : MappingEmitterBase
             .Any(a => a.Key == "PreserveReferences" && a.Value.Value is true);
 
         var toGenerate = CollectMethods();
-        if (toGenerate.Count == 0 && _updateMethods.Count == 0)
+        if (toGenerate.Count == 0 && _updateMethods.Count == 0 && _projections.Count == 0)
             return Result(hintName, null);
 
         _allConvertersStatic = _converters.All(c => c.IsStatic) && _mapTo.All(m => m.Method.IsStatic);
@@ -131,6 +134,12 @@ internal sealed class MapperEmitter : MappingEmitterBase
         {
             CancellationToken.ThrowIfCancellationRequested();
             WriteDeclaredUpdateMethod(method);
+        }
+
+        foreach (var method in _projections)
+        {
+            CancellationToken.ThrowIfCancellationRequested();
+            WriteProjectionMethod(method);
         }
 
         while (_pending.Count > 0)
@@ -189,6 +198,12 @@ internal sealed class MapperEmitter : MappingEmitterBase
 
             if (method.IsPartialDefinition && method.PartialImplementationPart is null)
             {
+                if (isMappingShape && IsProjectionShape(method))
+                {
+                    _projections.Add(method);
+                    continue;
+                }
+
                 if (isMappingShape)
                 {
                     toGenerate.Add(method);
@@ -213,6 +228,228 @@ internal sealed class MapperEmitter : MappingEmitterBase
 
         return toGenerate;
     }
+
+    // ---- Projections --------------------------------------------------------------------------------
+
+    private static bool IsProjectionShape(IMethodSymbol method) =>
+        QueryElement(method.Parameters[0].Type) is { } source && QueryElement(method.ReturnType) is { } target
+        && IsComplex(source) && IsComplex(target);
+
+    private static ITypeSymbol? QueryElement(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true, Name: "IQueryable", TypeArguments.Length: 1 } query
+        && query.ContainingNamespace.ToDisplayString() == "System.Linq"
+            ? query.TypeArguments[0]
+            : null;
+
+    /// <summary>
+    /// Writes IQueryable&lt;S&gt; -> IQueryable&lt;D&gt; as a Select with an expression the query provider can translate. Nested
+    /// objects and the user's methods are inlined, as a provider can't see into method calls.
+    /// </summary>
+    private void WriteProjectionMethod(IMethodSymbol method)
+    {
+        Origin = method.Locations.FirstOrDefault();
+        _projection = new ProjectionScope(method.Name);
+
+        var parameter = method.Parameters[0];
+        var parameterName = Identifier(parameter.Name);
+        var source = QueryElement(parameter.Type)!;
+        var target = QueryElement(method.ReturnType)!;
+
+        var config = ReadConfig(method);
+        if (config.IsEmpty)
+            config = DeclaredConfig(source, target);
+
+        var initializers = new List<string>();
+        var creation = ProjectObject("__source", source, target, config, depth: 0, initializers);
+
+        BeginMethod();
+        if (_projection.Targets.Count > 0)
+            WriteTrimmingAttributes(_writer, _projection.Targets.ToArray());
+        _writer.Line($"{Modifiers(method)}partial {Code(method.ReturnType)} {Identifier(method.Name)}" +
+                     $"({(method.IsExtensionMethod ? "this " : "")}{Code(parameter.Type)} {parameterName})");
+        _writer.Open();
+        _writer.Line($"if ({parameterName} is null) throw new global::System.ArgumentNullException(nameof({parameterName}));");
+
+        if (creation is null)
+        {
+            _writer.Line("throw new global::System.NotSupportedException();");
+        }
+        else
+        {
+            _writer.Line($"return global::System.Linq.Queryable.Select<{Code(source)}, {Code(target)}>({parameterName}, __source => {creation}");
+            _writer.Open();
+            foreach (var initializer in initializers)
+                _writer.Line(initializer + ",");
+            _writer.Close(");");
+        }
+
+        _writer.Close();
+        _projection = null;
+    }
+
+    /// <summary>The attributes of the mapping method declared for these types, so projections follow the same rules.</summary>
+    private MappingConfig DeclaredConfig(ITypeSymbol source, ITypeSymbol target) =>
+        _converters.FirstOrDefault(c => c.IsPartialDefinition && Same(c.Parameters[0].Type, source) && Same(c.ReturnType, target)) is { } declared
+            ? ReadConfig(declared)
+            : MappingConfig.Empty;
+
+    /// <summary>Returns <c>new Target(arguments)</c> and adds its <c>Member = value</c> initializers, or null if it can't be built.</summary>
+    private string? ProjectObject(string expression, ITypeSymbol source, ITypeSymbol target, MappingConfig config, int depth, List<string> initializers)
+    {
+        var sourceMembers = GetSourceMembers(source);
+        var targetMembers = GetTargetMembers(target);
+        var constructors = target is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } targetType
+            ? GetConstructors(targetType)
+            : new List<IMethodSymbol>();
+
+        ValidateConfig(config, source, target, targetMembers, constructors);
+        ValidateMapTo(source, targetMembers, constructors, isStatic: false);
+
+        var constructor = SelectConstructor(constructors,
+            p => ResolveValue(p.Name, source, sourceMembers, config, isStatic: false, ignoreCase: true) is not null);
+        if (constructor is null)
+        {
+            Report(Diagnostics.NoUsableConstructor, Origin, Display(target), Display(source));
+            return null;
+        }
+
+        _projection!.Path.Push((source, target));
+
+        var arguments = constructor.Parameters
+            .Select(p => ResolveValue(p.Name, source, sourceMembers, config, isStatic: false, ignoreCase: true) is { } value
+                ? ProjectValue(expression, source, value, target, p.Name, p.Type, depth)
+                : DefaultValue(p))
+            .ToList();
+
+        foreach (var member in targetMembers.Where(m => !config.IsIgnored(m.Name)
+            && !constructor.Parameters.Any(p => string.Equals(p.Name, m.Name, StringComparison.OrdinalIgnoreCase))))
+        {
+            if (ResolveValue(member.Name, source, sourceMembers, config, isStatic: false, ignoreCase: false) is { } value)
+                initializers.Add($"{Identifier(member.Name)} = {ProjectValue(expression, source, value, target, member.Name, member.Type, depth)}");
+            else if (!config.HasExplicitMapping(member.Name))
+                Report(Diagnostics.UnmappedTargetMember, Origin, Display(target), member.Name, Display(source));
+        }
+
+        _projection.Path.Pop();
+        if (initializers.Count > 0)
+            _projection.Targets.Add(target.WithNullableAnnotation(NullableAnnotation.None));
+
+        return $"new {Code(NotAnnotated(target))}({string.Join(", ", arguments)})";
+    }
+
+    /// <summary>One member's value. What can't be translated is reported, leaving the default so that the rest still compiles.</summary>
+    private string ProjectValue(string expression, ITypeSymbol sourceType, ValueSource valueSource, ITypeSymbol owner, string name, ITypeSymbol type, int depth)
+    {
+        ProjectionFailure = null;
+        var raw = valueSource.Path.Aggregate(expression, (current, member) => $"{current}.{Identifier(member.Name)}");
+        var rawType = valueSource.Path.Count == 0 ? sourceType : valueSource.Path[valueSource.Path.Count - 1].Type;
+        var description = $"{Display(owner)}.{name}";
+        string? result;
+
+        if (valueSource.Use is not null || valueSource.Method is not null)
+        {
+            var method = valueSource.Method ?? FindUseMethod(valueSource.Use!, rawType, isStatic: false);
+            if (method is null)
+            {
+                Report(Diagnostics.InvalidUseMethod, valueSource.Location ?? Origin, valueSource.Use!, Display(rawType));
+                return $"default({Code(type)})";
+            }
+
+            var call = ProjectCall(method, raw, rawType, depth, guardNull: valueSource.Path.Count > 0);
+            result = call is null ? null : Project(call, method.ReturnType, type, depth);
+        }
+        else if (_projection!.Contains(rawType, type))
+        {
+            Report(Diagnostics.RecursiveProjection, Origin, _projection.MethodName, description, Display(sourceType), Display(owner));
+            return $"default({Code(type)})";
+        }
+        else
+        {
+            result = Project(raw, rawType, type, depth);
+        }
+
+        if (result is not null)
+            return result;
+
+        Report(Diagnostics.CannotProject, Origin, _projection!.MethodName, description,
+            ProjectionFailure ?? $"there's no conversion from '{Display(rawType)}' to '{Display(type)}' that a query can use");
+        return $"default({Code(type)})";
+    }
+
+    /// <summary>The body of a method on the mapper applied to an expression, or null if it can't be translated.</summary>
+    private string? ProjectCall(IMethodSymbol method, string argument, ITypeSymbol argumentType, int depth, bool guardNull)
+    {
+        if (method.IsPartialDefinition && method.PartialImplementationPart is null)
+        {
+            return IsMemberwise(method.ReturnType)
+                ? ProjectNested(argument, argumentType, method.ReturnType, ReadConfig(method), depth)
+                : Project(argument, argumentType, method.ReturnType, depth);
+        }
+
+        var body = ExpressionInliner.TryInlineMethod(Compilation, method.PartialImplementationPart ?? method, argument, _mapper, CancellationToken, out var failure);
+        ProjectionFailure = failure;
+
+        // As when mapping objects, a null isn't passed to a method that doesn't accept it. (Collections are never null in a query.)
+        var parameter = method.Parameters[0];
+        return body is not null && guardNull && argumentType.IsReferenceType && parameter.NullableAnnotation != NullableAnnotation.Annotated
+               && (IsComplex(argumentType) || argumentType.SpecialType == SpecialType.System_String)
+            ? $"({argument} == null ? default({Code(method.ReturnType)}) : {body})"
+            : body;
+    }
+
+    private string? ProjectNested(string expression, ITypeSymbol source, ITypeSymbol target, MappingConfig config, int depth)
+    {
+        if (_projection!.Contains(source, target))
+        {
+            ProjectionFailure = $"it leads back to '{Display(source)}' through a collection, and a query can't recurse";
+            return null;
+        }
+
+        var initializers = new List<string>();
+        var creation = ProjectObject(expression, source, target, config, depth, initializers);
+        if (creation is null)
+            return null;
+
+        if (initializers.Count > 0)
+            creation += $" {{ {string.Join(", ", initializers)} }}";
+
+        return source.IsReferenceType ? $"({expression} == null ? default({Code(NotAnnotated(target))}) : {creation})" : creation;
+    }
+
+    protected override bool TryProjectWithMethod(string expression, ITypeSymbol source, ITypeSymbol target, int depth, out string? result)
+    {
+        result = null;
+        if (_converters.FirstOrDefault(c => Same(c.Parameters[0].Type, source) && Same(c.ReturnType, target)) is not { } converter)
+            return false;
+
+        // Generated conversions of simple values and collections are repeated here in a form queries allow
+        if (converter.IsPartialDefinition && converter.PartialImplementationPart is null && !IsMemberwise(target))
+            return false;
+
+        result = ProjectCall(converter, expression, source, depth, guardNull: true);
+        return true;
+    }
+
+    protected override string? ProjectComplex(string expression, ITypeSymbol source, ITypeSymbol target, int depth) =>
+        IsComplex(target) ? ProjectNested(expression, source, target, MappingConfig.Empty, depth) : null;
+
+    /// <summary>State for the projection method being written.</summary>
+    private sealed class ProjectionScope
+    {
+        public ProjectionScope(string methodName) => MethodName = methodName;
+
+        public string MethodName { get; }
+
+        /// <summary>The mappings being inlined, outermost first. One can't appear inside itself.</summary>
+        public Stack<(ITypeSymbol Source, ITypeSymbol Target)> Path { get; } = new();
+
+        /// <summary>Types whose members the expression sets.</summary>
+        public HashSet<ITypeSymbol> Targets { get; } = new(SymbolEqualityComparer.Default);
+
+        public bool Contains(ITypeSymbol source, ITypeSymbol target) => Path.Any(p => Same(p.Source, source) && Same(p.Target, target));
+    }
+
+    // ---- Updates ------------------------------------------------------------------------------------
 
     /// <summary>
     /// A method that updates an existing object: (source, target), returning void or the target. The target must be
@@ -933,6 +1170,8 @@ internal sealed class MapperEmitter : MappingEmitterBase
         public List<SourceMapping> FromSource { get; } = new();
 
         public List<IgnoredTarget> Ignored { get; } = new();
+
+        public bool IsEmpty => Mappings.Count == 0 && FromSource.Count == 0 && Ignored.Count == 0;
 
         public bool IsIgnored(string target) => Ignored.Any(i => i.Target == target);
 

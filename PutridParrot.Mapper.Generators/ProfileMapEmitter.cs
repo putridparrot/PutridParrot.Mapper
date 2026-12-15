@@ -359,7 +359,7 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
 
         if (arity == 1)
         {
-            member.Projection = ExpressionInliner.TryInline(_model, argument, ProjectionParameter, CancellationToken, out var failure);
+            member.Projection = ExpressionInliner.TryInlineLambda(_model, argument, ProjectionParameter, CancellationToken, out var failure);
             member.ProjectionFailure = failure;
         }
         else
@@ -863,25 +863,6 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
         writer.Outdent();
     }
 
-    /// <summary>
-    /// The compiler builds object initializers in expression trees with Expression.Bind(MethodInfo), which the
-    /// trimmer warns about because it needs the property's metadata. Keep that metadata, then suppress the warning.
-    /// The attributes don't exist before .NET 5, where there's no trimming either.
-    /// </summary>
-    private void WriteTrimmingAttributes(CodeWriter writer, ITypeSymbol target)
-    {
-        const string ns = "System.Diagnostics.CodeAnalysis";
-        foreach (var name in new[] { "DynamicDependencyAttribute", "DynamicallyAccessedMemberTypes", "UnconditionalSuppressMessageAttribute" })
-        {
-            if (Compilation.GetTypeByMetadataName($"{ns}.{name}") is not { } type || !IsAccessible(type))
-                return;
-        }
-
-        var members = $"global::{ns}.DynamicallyAccessedMemberTypes";
-        writer.Line($"[global::{ns}.DynamicDependency({members}.PublicProperties | {members}.NonPublicProperties, typeof({Code(NotAnnotated(target))}))]");
-        writer.Line($"[global::{ns}.UnconditionalSuppressMessage(\"Trimming\", \"IL2026\", Justification = \"DynamicDependency keeps the bound properties\")]");
-    }
-
     private string? ProjectMember(MapSpec spec, string name, ITypeSymbol type, Dictionary<string, SourceMember> sourceMembers, bool ignoreCase)
     {
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -929,101 +910,6 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
         if (projected is null)
             spec.Unprojectable.Add($"{name}: no query-translatable conversion from {Display(rawType)} to {Display(type)}");
         return projected;
-    }
-
-    /// <summary>The query-friendly counterpart of <see cref="MappingEmitterBase.Convert"/>.</summary>
-    private string? Project(string expression, ITypeSymbol source, ITypeSymbol target, int depth)
-    {
-        if (Same(source, target))
-            return expression;
-
-        var sourceUnderlying = NullableUnderlying(source);
-        var targetUnderlying = NullableUnderlying(target);
-        if (sourceUnderlying is not null || targetUnderlying is not null)
-        {
-            if (sourceUnderlying is not null && targetUnderlying is not null)
-            {
-                var inner = Project($"{expression}.Value", sourceUnderlying, targetUnderlying, depth);
-                return inner is null ? null : $"({expression} == null ? ({Code(target)})null : ({Code(target)})({inner}))";
-            }
-
-            if (sourceUnderlying is not null)
-                return Project($"({expression} ?? default({Code(sourceUnderlying)}))", sourceUnderlying, target, depth);
-
-            var converted = Project(expression, source, targetUnderlying!, depth);
-            return converted is null ? null : $"({Code(target)})({converted})";
-        }
-
-        if (source.SpecialType != SpecialType.System_String && target.SpecialType != SpecialType.System_String)
-        {
-            if (target is INamedTypeSymbol named && IsDictionary(named))
-                return null;
-
-            var targetElement = GetCollectionElementType(target, out var kind);
-            var sourceElement = targetElement is null ? null : GetEnumerableElementType(source);
-            if (targetElement is not null && sourceElement is not null)
-            {
-                var item = $"item{depth}";
-                var element = Project(item, sourceElement, targetElement, depth + 1);
-                if (element is null)
-                    return null;
-
-                var sequence = element == item && Same(sourceElement, targetElement)
-                    ? expression
-                    : $"{Linq}.Select<{Code(sourceElement)}, {Code(targetElement)}>({expression}, {item} => {element})";
-
-                return kind switch
-                {
-                    CollectionKind.Array => $"{Linq}.ToArray({sequence})",
-                    CollectionKind.Set => $"new global::System.Collections.Generic.HashSet<{Code(targetElement)}>({sequence})",
-                    _ => $"{Linq}.ToList({sequence})",
-                };
-            }
-        }
-
-        if (source.TypeKind == TypeKind.Enum && target.TypeKind == TypeKind.Enum)
-            return ProjectEnum(expression, (INamedTypeSymbol)source, (INamedTypeSymbol)target);
-
-        if (source.TypeKind == TypeKind.Enum && target.SpecialType == SpecialType.System_String)
-            return $"{expression}.ToString()";
-
-        if (source.SpecialType == SpecialType.System_String && target.TypeKind == TypeKind.Enum)
-            return ParseEnum(expression, target);
-
-        if (Compilation.ClassifyConversion(source, target).IsImplicit)
-            return expression;
-
-        if (IsComplex(source))
-            return $"{Api}.ProjectionMarker.Map<{Code(NotAnnotated(source))}, {Code(NotAnnotated(target))}>({expression})";
-
-        if (target.SpecialType == SpecialType.System_String)
-            return $"{expression}.ToString()";
-
-        return ConvertFallback(expression, source, target, notNull: true);
-    }
-
-    /// <summary>Enum to enum by name, falling back to the value, as nested conditionals (no switch in expression trees).</summary>
-    private string ProjectEnum(string expression, INamedTypeSymbol source, INamedTypeSymbol target)
-    {
-        var fallback = $"({Code(target)})({expression})";
-        if (source.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
-            return fallback;
-
-        var targetNames = new HashSet<string>(target.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).Select(f => f.Name));
-        var arms = source.GetMembers().OfType<IFieldSymbol>()
-            .Where(f => f.HasConstantValue && targetNames.Contains(f.Name))
-            .Select(f => $"{expression} == {Code(source)}.{Identifier(f.Name)} ? {Code(target)}.{Identifier(f.Name)} : ");
-
-        return $"({string.Concat(arms)}{fallback})";
-    }
-
-    private static string DefaultValue(IParameterSymbol parameter)
-    {
-        var type = Code(parameter.Type);
-        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is null)
-            return $"default({type})";
-
-        return $"({type})({SymbolDisplay.FormatPrimitive(parameter.ExplicitDefaultValue, quoteStrings: true, useHexadecimalNumbers: false)})";
     }
 
     // ---- Map call sites -----------------------------------------------------------------------------
@@ -1113,6 +999,15 @@ internal sealed class ProfileMapEmitter : MappingEmitterBase
             ? $"context.MapMember<{types}>({expression})"
             : $"context.MapMember<{types}>({expression}, ref {_caches.Get(Key(source) + "->" + Key(target), $"{Api}.TypeMap<{types}>?")})";
     }
+
+    /// <summary>ProjectTo replaces the marker with the projection of the map configured at runtime.</summary>
+    protected override string? ProjectComplex(string expression, ITypeSymbol source, ITypeSymbol target, int depth) =>
+        $"{Api}.ProjectionMarker.Map<{Code(NotAnnotated(source))}, {Code(NotAnnotated(target))}>({expression})";
+
+    protected override string? ProjectFallback(string expression, ITypeSymbol source, ITypeSymbol target) =>
+        target.SpecialType == SpecialType.System_String
+            ? $"{expression}.ToString()"
+            : ConvertFallback(expression, source, target, notNull: true);
 
     protected override string ConvertSameComplex(string expression, ITypeSymbol type, bool notNull) =>
         $"context.MapOrAssign<{Code(NotAnnotated(type))}>({expression})";

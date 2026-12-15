@@ -205,6 +205,31 @@ edit.ApplyTo(order);
 - **Init-only members** can't be updated (PPM013). Get-only members are left alone.
 - **Targets** must be classes. `void` methods need an accessibility modifier (`private` is fine): without one, C# treats them as optional hooks.
 
+### Query projections
+
+A method from `IQueryable<S>` to `IQueryable<D>` becomes a `Select` that query providers such as Entity Framework
+Core can translate, so only the columns the DTO needs are read:
+
+```csharp
+[Mapper]
+public static partial class OrderMaps
+{
+    [MapperIgnoreTarget(nameof(OrderDto.Notes))]
+    public static partial OrderDto ToDto(this Order order);
+
+    public static partial IQueryable<OrderDto> ProjectToDto(this IQueryable<Order> orders);
+
+    [MapTo(nameof(OrderDto.Total))]
+    private static decimal Total(Order order) => order.Lines.Sum(l => l.Quantity * l.Price);
+}
+
+var dtos = await db.Orders.Where(o => o.IsOpen).ProjectToDto().ToListAsync();
+```
+
+- **One set of rules:** a projection without mapping attributes of its own uses those of the mapping method declared for the same types (here `ToDto`), as do nested objects. If it has any, only its own apply.
+- **Your methods** (`[MapTo]`, `Use` and conversions) are copied into the query, so each must be a single expression built from its argument and static members. `?.` is allowed; statements, `switch` and instance members aren't (PPM014). Whether a call inside one can run in the database is up to the provider.
+- **Recursion:** a query can't recurse. A single object that leads back to one already being projected is `null` (PPM015); through a collection it's an error. Ignore the member on the mapping method to resolve either.
+
 ### How it behaves
 
 Every mapping is a direct method call with no lookup. Nested objects use the mapper's method for that type
@@ -245,5 +270,7 @@ Run the benchmarks with `dotnet run -c Release --project PutridParrot.Mapper.Ben
 | PPM011 | Error | A type in `CreateMap` is private or protected, so generated code can't reach it |
 | PPM012 | Error | `[MapTo]` method has the wrong signature, matches no mapping, or duplicates another |
 | PPM013 | Warning | An update method can't set an init-only member |
+| PPM014 | Error | A `[Mapper]` projection contains something a query can't (the message says what) |
+| PPM015 | Warning | A `[Mapper]` projection leaves a recursive member null |
 
 All of them can be suppressed with `#pragma warning disable` or configured in `.editorconfig`.
